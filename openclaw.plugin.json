@@ -1,0 +1,72 @@
+{
+  "id": "barb-companion",
+  "name": "Barb Companion",
+  "description": "Push notifications (and later Live Activities) for the Barb iOS app",
+  "version": "0.1.0",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "conversationAccess": "read"
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "push": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "relayUrl": {
+            "type": "string",
+            "default": "<HOSTED_RELAY_URL>"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["private", "rich"],
+            "default": "rich"
+          },
+          "relaySecret": {
+            "type": "string"
+          },
+          "events": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "replies": {
+                "type": "boolean",
+                "default": true
+              },
+              "approvals": {
+                "type": "boolean",
+                "default": true
+              },
+              "pairing": {
+                "type": "boolean",
+                "default": true
+              },
+              "liveActivity": {
+                "type": "boolean",
+                "default": true
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "uiHints": {
+    "push.relayUrl": {
+      "label": "Push relay URL"
+    },
+    "push.mode": {
+      "label": "Notification content",
+      "help": "Rich: agent name and a reply preview, sent through the push relay. Private: generic text only."
+    },
+    "push.relaySecret": {
+      "label": "Relay register secret (self-hosted relays only)",
+      "sensitive": true,
+      "advanced": true
+    }
+  }
+}

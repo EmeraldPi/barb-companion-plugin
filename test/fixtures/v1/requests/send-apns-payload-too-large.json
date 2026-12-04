@@ -1,0 +1,21 @@
+{
+  "name": "send-apns-payload-too-large",
+  "request": {
+    "method": "POST",
+    "path": "/v1/send",
+    "headers": { "content-type": "application/json" },
+    "body": {
+      "token": "abababababababababababababababababababababababababababababababab",
+      "sendKey": "94bc689e38d088c3d0f4f7c7e328ebb0fffd2be73dbc882189d9257c25b73f80",
+      "environment": "production",
+      "topic": "com.emeraldpi.barb",
+      "data": { "v": 1, "type": "test", "rid": "fixture-apns-large" }
+    }
+  },
+  "apnsMock": { "status": 400, "reason": "PayloadTooLarge", "apnsId": "fixture-apns-payload-large" },
+  "response": {
+    "status": 200,
+    "body": { "ok": false, "apnsStatus": 400, "reason": "PayloadTooLarge", "apnsId": "fixture-apns-payload-large" }
+  },
+  "pluginClass": "bug"
+}

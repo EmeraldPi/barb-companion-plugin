@@ -1,0 +1,21 @@
+{
+  "name": "register-malformed-json",
+  "config": {},
+  "request": {
+    "method": "POST",
+    "path": "/v1/register",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{not-json"
+  },
+  "apnsMock": null,
+  "response": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "error": "bad_request"
+    }
+  },
+  "pluginClass": "bug"
+}

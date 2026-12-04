@@ -1,0 +1,23 @@
+{
+  "name": "previous-master-send-key-accepted",
+  "config": { "prevSecret": "fixture-prev" },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/send",
+        "headers": { "content-type": "application/json" },
+        "body": {
+          "token": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "sendKey": "11629ed498e6e6c51decc64799c5df52f9a778004c9364506f5cd08ae592ae42",
+          "environment": "production",
+          "topic": "com.emeraldpi.barb",
+          "data": { "v": 1, "type": "test", "rid": "fixture-prev" }
+        }
+      },
+      "apnsMock": { "status": 200 },
+      "response": { "status": 200, "body": { "ok": true, "apnsStatus": 200 } },
+      "pluginClass": "ok"
+    }
+  ]
+}

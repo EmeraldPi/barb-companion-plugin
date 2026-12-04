@@ -1,0 +1,28 @@
+{
+  "name": "register-unauthorized",
+  "config": {
+    "registerSecret": "fixture-register"
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v1/register",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "token": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+      "kind": "alert",
+      "environment": "production",
+      "topic": "com.emeraldpi.barb"
+    }
+  },
+  "apnsMock": null,
+  "response": {
+    "status": 401,
+    "body": {
+      "ok": false,
+      "error": "unauthorized"
+    }
+  },
+  "pluginClass": "bug"
+}

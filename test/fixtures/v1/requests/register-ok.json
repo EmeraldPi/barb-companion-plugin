@@ -1,0 +1,30 @@
+{
+  "name": "register-ok-current-key",
+  "config": {
+    "registerSecret": "fixture-register",
+    "prevSecret": "fixture-prev"
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v1/register",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer fixture-register"
+    },
+    "body": {
+      "token": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+      "kind": "alert",
+      "environment": "production",
+      "topic": "com.emeraldpi.barb"
+    }
+  },
+  "apnsMock": null,
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "sendKey": "94bc689e38d088c3d0f4f7c7e328ebb0fffd2be73dbc882189d9257c25b73f80"
+    }
+  },
+  "pluginClass": "ok"
+}

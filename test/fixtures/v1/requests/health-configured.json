@@ -1,0 +1,23 @@
+{
+  "name": "health-configured",
+  "config": {
+    "registerSecret": "fixture-register",
+    "prevSecret": "fixture-prev"
+  },
+  "request": {
+    "method": "GET",
+    "path": "/health",
+    "headers": {},
+    "body": null
+  },
+  "apnsMock": null,
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "contract": ["v1"],
+      "version": "0.1.0"
+    }
+  },
+  "pluginClass": "ok"
+}

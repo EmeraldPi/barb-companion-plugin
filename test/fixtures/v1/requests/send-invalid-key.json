@@ -1,0 +1,18 @@
+{
+  "name": "send-invalid-key",
+  "request": {
+    "method": "POST",
+    "path": "/v1/send",
+    "headers": { "content-type": "application/json" },
+    "body": {
+      "token": "abababababababababababababababababababababababababababababababab",
+      "sendKey": "0000000000000000000000000000000000000000000000000000000000000000",
+      "environment": "production",
+      "topic": "com.emeraldpi.barb",
+      "data": { "v": 1, "type": "test", "rid": "fixture-invalid-key" }
+    }
+  },
+  "apnsMock": null,
+  "response": { "status": 403, "body": { "ok": false, "error": "invalid_send_key" } },
+  "pluginClass": "re-key"
+}

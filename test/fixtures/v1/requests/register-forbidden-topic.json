@@ -1,0 +1,29 @@
+{
+  "name": "register-forbidden-topic",
+  "config": {
+    "registerSecret": "fixture-register"
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v1/register",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer fixture-register"
+    },
+    "body": {
+      "token": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+      "kind": "alert",
+      "environment": "production",
+      "topic": "com.emeraldpi.other"
+    }
+  },
+  "apnsMock": null,
+  "response": {
+    "status": 403,
+    "body": {
+      "ok": false,
+      "error": "topic_not_allowed"
+    }
+  },
+  "pluginClass": "bug"
+}

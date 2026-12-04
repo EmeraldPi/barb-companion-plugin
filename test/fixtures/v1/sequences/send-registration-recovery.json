@@ -1,0 +1,65 @@
+{
+  "name": "invalid-key-register-then-send",
+  "config": { "registerSecret": "fixture-register" },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/send",
+        "headers": { "content-type": "application/json" },
+        "body": {
+          "token": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "sendKey": "0000000000000000000000000000000000000000000000000000000000000000",
+          "environment": "production",
+          "topic": "com.emeraldpi.barb",
+          "data": { "v": 1, "type": "test", "rid": "fixture-recovery" }
+        }
+      },
+      "apnsMock": null,
+      "response": { "status": 403, "body": { "ok": false, "error": "invalid_send_key" } },
+      "pluginClass": "re-key"
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/register",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer fixture-register"
+        },
+        "body": {
+          "token": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "kind": "alert",
+          "environment": "production",
+          "topic": "com.emeraldpi.barb"
+        }
+      },
+      "apnsMock": null,
+      "response": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "sendKey": "94bc689e38d088c3d0f4f7c7e328ebb0fffd2be73dbc882189d9257c25b73f80"
+        }
+      },
+      "pluginClass": "ok"
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/send",
+        "headers": { "content-type": "application/json" },
+        "body": {
+          "token": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "sendKey": "11629ed498e6e6c51decc64799c5df52f9a778004c9364506f5cd08ae592ae42",
+          "environment": "production",
+          "topic": "com.emeraldpi.barb",
+          "data": { "v": 1, "type": "test", "rid": "fixture-recovery" }
+        }
+      },
+      "apnsMock": { "status": 200 },
+      "response": { "status": 200, "body": { "ok": true, "apnsStatus": 200 } },
+      "pluginClass": "ok"
+    }
+  ]
+}

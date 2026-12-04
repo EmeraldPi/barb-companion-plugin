@@ -1,0 +1,33 @@
+{
+  "tag": "relay-v1.0.0-rc.1",
+  "commit": "8de485c42c2b50b7fe4a7f66350274f51058f09d",
+  "files": {
+    "wire/fixtures/v1/requests/activity-update-ok.json": "39ffabeb421468da5d1248ae14008475e712b588831a33b2577cd1f65f6208fd",
+    "wire/fixtures/v1/requests/health-configured.json": "9347e89da763feeebe869009b751bb1353a4d595ab04023c9e55adb038707132",
+    "wire/fixtures/v1/requests/health-ok.json": "64ad084fe7d8da1db783054142a67a4476e0f64394bd63ac7494b8b29338901c",
+    "wire/fixtures/v1/requests/register-edge-rate-limited.json": "52c04b27301f2226185fdb406042d706ceb654a787eb35deb0d6effef7bb7adc",
+    "wire/fixtures/v1/requests/register-forbidden-topic.json": "92fa0fd597077f8ddb5a37910f14050ad97a7b404544e26f459c7546a46a9b01",
+    "wire/fixtures/v1/requests/register-malformed.json": "4e90384ecc821ecedb70ac7c176021bc464e6765b79d1af9e3eed7fdc9875dca",
+    "wire/fixtures/v1/requests/register-ok.json": "6659393c75b29491a41844594264b3f94a9bd3b96022c77a10d11386070ae40d",
+    "wire/fixtures/v1/requests/register-unauthorized.json": "64a74e0abee4e5c724e31c255dd8bf80e608e31f07adf488088f342c3cd120cb",
+    "wire/fixtures/v1/requests/send-apns-200.json": "8ca7fd8e33abc94a6b7ddab5fddb471545a623ef6d7590a684678ccd9320ac72",
+    "wire/fixtures/v1/requests/send-apns-500.json": "a5210f422ee5bd5616503f44ac58fe84ab47772f39fd193cc34d10b6a3b5d28a",
+    "wire/fixtures/v1/requests/send-apns-503.json": "c2c8a492ce2ef24a7e9bcd1cba6bcb0d33b2956dc2a3b1040988db067d062ed2",
+    "wire/fixtures/v1/requests/send-apns-bad-device-token.json": "55cfd6320260dd13e0ccc313ea05100e5b0ebe1a67d7a8f03427202e69a7d36d",
+    "wire/fixtures/v1/requests/send-apns-device-token-not-for-topic.json": "ab9a60ca574aed63e52fdb735ef2be6da626af289c382584ec8277f6df011e99",
+    "wire/fixtures/v1/requests/send-apns-expired-provider-token.json": "1d1ad9b06a9c3afa3227733c63a1061193026e1f7b7908c83a40db0e76297e94",
+    "wire/fixtures/v1/requests/send-apns-invalid-provider-token.json": "c10474ff63dcf7f1e30c6621342d9014e90915b035e3db1324303dd885539b7b",
+    "wire/fixtures/v1/requests/send-apns-payload-too-large.json": "6fe959d4f2b030eac3d8c72a2ea5dcb55488f10fbc58cf7cfa066699bbabeb02",
+    "wire/fixtures/v1/requests/send-apns-too-many-requests.json": "8464101f05e4784edba0fec3ab60447e67b41636925843599a063c4f901dc6e1",
+    "wire/fixtures/v1/requests/send-apns-unavailable.json": "e3c8c8ee0a0c5fad5d50078a7b3b4dfe8c069f40375b958d091350772962929f",
+    "wire/fixtures/v1/requests/send-apns-unregistered.json": "64f07c5310aee25e649d5e92f3e88ad1ffae9d7e787604ee33d6ba06b96ffcf5",
+    "wire/fixtures/v1/requests/send-invalid-key.json": "0c5742ffc558a6715237b2be15fffbdca0f23e6c5805208671da35ffdda94e0f",
+    "wire/fixtures/v1/requests/send-payload-too-large.json": "1513e7d8a5c58730bb5a9b52493889f47f392819adbe838da59d6f4337aa535d",
+    "wire/fixtures/v1/requests/send-silent-ok.json": "7082f88c42ae786a29d277dce982dac0e67aad44f4a4ac978f25c0c1b2520d38",
+    "wire/fixtures/v1/requests/send-unknown-fields.json": "014597c19bc90828494541dca2a79f394462e68341b4b6115fae420e68306bfe",
+    "wire/fixtures/v1/sequences/health-sequence.json": "2c1df8763985fb143ccee73bcf6579449ce85a27ecdcdbd97c168f73d6f0bbd4",
+    "wire/fixtures/v1/sequences/previous-send-key.json": "047af589c19a6ec21ca146a9ea033b3a1333a47e75525fae2b5ea6fa1617f521",
+    "wire/fixtures/v1/sequences/send-registration-recovery.json": "0f45677f5a4e8ffea6d61f5e5d590aeff4204599dc2852ad0aef1e90a509631c",
+    "wire/v1.ts": "de0af85a624a7ddc9c874e3c80e091bca0443994a0901d44ebaf634175bdd9cc"
+  }
+}

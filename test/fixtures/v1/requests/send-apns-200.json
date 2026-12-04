@@ -1,0 +1,22 @@
+{
+  "name": "send-apns-200",
+  "request": {
+    "method": "POST",
+    "path": "/v1/send",
+    "headers": { "content-type": "application/json" },
+    "body": {
+      "token": "abababababababababababababababababababababababababababababababab",
+      "sendKey": "94bc689e38d088c3d0f4f7c7e328ebb0fffd2be73dbc882189d9257c25b73f80",
+      "environment": "production",
+      "topic": "com.emeraldpi.barb",
+      "alert": { "title": "Reply ready", "body": "A reply is ready" },
+      "data": { "v": 1, "type": "reply", "rid": "fixture-send-200" }
+    }
+  },
+  "apnsMock": { "status": 200, "apnsId": "fixture-apns-200" },
+  "response": {
+    "status": 200,
+    "body": { "ok": true, "apnsStatus": 200, "apnsId": "fixture-apns-200" }
+  },
+  "pluginClass": "ok"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "activity-update-ok",
+  "request": {
+    "method": "POST",
+    "path": "/v1/activity",
+    "headers": { "content-type": "application/json" },
+    "body": {
+      "token": "abababababababababababababababababababababababababababababababab",
+      "sendKey": "0c075c77304b298f6c76070975f56ad7c7de6839f4fefca166797e4124c2d082",
+      "environment": "production",
+      "topic": "com.emeraldpi.barb",
+      "event": "update",
+      "contentState": { "phase": "thinking" }
+    }
+  },
+  "apnsMock": { "status": 200 },
+  "response": { "status": 200, "body": { "ok": true, "apnsStatus": 200 } },
+  "pluginClass": "ok"
+}

@@ -1,0 +1,26 @@
+{
+  "name": "register-edge-rate-limited",
+  "edge": "rate_limited",
+  "request": {
+    "method": "POST",
+    "path": "/v1/register",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "token": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+      "kind": "alert",
+      "environment": "production",
+      "topic": "com.emeraldpi.barb"
+    }
+  },
+  "apnsMock": null,
+  "response": {
+    "status": 429,
+    "body": {
+      "ok": false,
+      "error": "rate_limited"
+    }
+  },
+  "pluginClass": "throttled"
+}
