@@ -64,6 +64,7 @@ export interface DeviceStoreOptions {
 export interface DeviceStore {
   readonly directory: string;
   withDeviceLock<T>(id: string, fn: () => T | Promise<T>): Promise<T>;
+  mutateLedger<T>(mutate: (ledger: Record<string, unknown>) => T): Promise<T>;
   registerTarget(id: string, params: RegisterTargetParams): Promise<DeviceRecord>;
   removeDevice(id: string): Promise<boolean>;
   snapshot(
@@ -242,6 +243,7 @@ function snapshotTarget(target: Target, deviceId: string, record: DeviceRecord, 
   return {
     deviceId,
     registrationId: record.registrationId,
+    clientRegistrationId: record.clientRegistrationId,
     target: {
       kind: target.kind,
       token: target.token,
@@ -470,6 +472,15 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
 
     withDeviceLock: <T>(id: string, fn: () => T | Promise<T>) =>
       locks.withLock(id, fn),
+
+    mutateLedger<T>(mutate: (ledger: Record<string, unknown>) => T) {
+      return enqueue(writerQueue, async () => {
+        const data = await readCurrentData();
+        const result = mutate(data.ledger);
+        await atomicWrite(files.ledger, data.ledger);
+        return result;
+      });
+    },
 
     async registerTarget(id, params) {
       return enqueue(ownershipQueue, async () => {

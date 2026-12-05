@@ -29,6 +29,7 @@ const device: DeviceRecord = {
 const snapshot: Snapshot = {
   deviceId: device.deviceId,
   registrationId: device.registrationId,
+  clientRegistrationId: device.clientRegistrationId,
   target: {
     kind: "alert",
     token: alertTarget.token,

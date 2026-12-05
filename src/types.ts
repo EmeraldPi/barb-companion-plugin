@@ -61,6 +61,7 @@ export interface DeviceRecord {
 export interface Snapshot {
   deviceId: string;
   registrationId: string;
+  clientRegistrationId: string;
   target: TargetTuple;
   sendKey: string;
   activityId?: string;
@@ -93,6 +94,7 @@ export interface ReplyPushEvent extends PushEventBase {
   agentName: string;
   sessionLabel?: string;
   preview: string;
+  trigger?: "cron" | "heartbeat" | "user";
 }
 
 export interface ApprovalPushEvent extends PushEventBase {
