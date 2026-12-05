@@ -76,6 +76,13 @@ function validateRelayUrl(
       reason: "relay URL must not contain credentials",
     };
   }
+  if (url.hash) {
+    return {
+      valid: false,
+      displayUrl,
+      reason: "relay URL must not contain a fragment",
+    };
+  }
   if (url.protocol === "https:") return { valid: true, displayUrl };
   if (url.protocol !== "http:") {
     return {

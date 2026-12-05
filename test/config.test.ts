@@ -39,6 +39,22 @@ describe("parseConfig", () => {
     expect(config.enabled).toBe(true);
   });
 
+  it("accepts a mounted relay base path with query parameters but rejects fragments", () => {
+    const mounted = parseConfig({
+      push: { relayUrl: "https://relay.example/push/?tenant=barb" },
+    });
+    const fragment = parseConfig({
+      push: { relayUrl: "https://relay.example/push#not-sent" },
+    });
+
+    expect(mounted.relayUrlValid).toBe(true);
+    expect(mounted.enabled).toBe(true);
+    expect(mounted.displayUrl).toBe("https://relay.example");
+    expect(fragment.relayUrlValid).toBe(false);
+    expect(fragment.enabled).toBe(false);
+    expect(fragment.reason).toBe("relay URL must not contain a fragment");
+  });
+
   it("marks unknown content modes invalid instead of falling back to rich", () => {
     const config = parseConfig({
       push: {
