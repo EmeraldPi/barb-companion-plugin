@@ -77,6 +77,7 @@ export interface DeviceStore {
     fn: (record: DeviceRecord, snapshot: Snapshot) => void | Promise<void>,
   ): Promise<boolean>;
   getDevice(id: string): Promise<DeviceRecord | undefined>;
+  listDevices(): Promise<DeviceRecord[]>;
 }
 
 interface StoreData {
@@ -641,6 +642,13 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
         const data = await readCurrentData();
         const record = data.devices.find((device) => device.deviceId === id);
         return record === undefined ? undefined : structuredClone(record);
+      });
+    },
+
+    async listDevices() {
+      return enqueue(writerQueue, async () => {
+        const data = await readCurrentData();
+        return structuredClone(data.devices);
       });
     },
   };

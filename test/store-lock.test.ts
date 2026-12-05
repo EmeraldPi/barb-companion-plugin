@@ -472,4 +472,15 @@ describe("durable device store", () => {
     expect(await readJson<Record<string, NotifPrefs>>(join(directory, "prefs.json")))
       .not.toHaveProperty("device-1");
   });
+
+  it("lists a cloned snapshot of every registered device", async () => {
+    const { store } = await makeHarness();
+    await store.registerTarget("device-1", registration("a".repeat(64)));
+    await store.registerTarget("device-2", registration("b".repeat(64)));
+
+    const devices = await store.listDevices();
+    expect(devices.map((device) => device.deviceId)).toEqual(["device-1", "device-2"]);
+    devices[0]!.targets.alert.state = "invalid";
+    expect((await store.getDevice("device-1"))?.targets.alert.state).toBe("active");
+  });
 });

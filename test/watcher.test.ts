@@ -1,0 +1,581 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { startWatcher, type WatcherClientCallbacks } from "../src/triggers/watcher.js";
+import type { DeviceStore } from "../src/store.js";
+import type { DeviceRecord, PushEvent } from "../src/types.js";
+
+type ClientOptions = {
+  clientDisplayName: string;
+  mode: "backend";
+  caps: string[];
+  scopes: string[];
+};
+
+class FakeClient {
+  started = false;
+  stopped = 0;
+  requests: Array<{ method: string; params?: unknown }> = [];
+  requestHandler: (method: string, params?: unknown) => Promise<unknown> =
+    async () => ({ pending: [], paired: [] });
+
+  constructor(readonly callbacks: WatcherClientCallbacks) {}
+
+  start() {
+    this.started = true;
+  }
+
+  async stopAndWait() {
+    this.stopped += 1;
+  }
+
+  request<T>(method: string, params?: unknown): Promise<T> {
+    this.requests.push({ method, params });
+    return this.requestHandler(method, params) as Promise<T>;
+  }
+
+  async hello(scopes: string[], capabilities?: string[]) {
+    await this.callbacks.onHelloOk({
+      auth: { scopes },
+      ...(capabilities === undefined ? {} : { features: { capabilities } }),
+    });
+  }
+
+  async event(event: string, payload: unknown) {
+    await this.callbacks.onEvent(event, payload);
+  }
+
+  connectError(error: unknown) {
+    this.callbacks.onConnectError(error);
+  }
+}
+
+function approval(
+  id: string,
+  createdAtMs: number,
+  expiresAtMs: number,
+) {
+  return {
+    id,
+    createdAtMs,
+    expiresAtMs,
+    request: {
+      sessionKey: "agent:main:session-1",
+      agentId: "main",
+      command: "must not be forwarded",
+    },
+  };
+}
+
+function device(deviceId: string): DeviceRecord {
+  return {
+    deviceId,
+    registrationId: `registration-${deviceId}`,
+    clientRegistrationId: `client-${deviceId}`,
+    targets: {
+      alert: {
+        kind: "alert",
+        token: "a".repeat(64),
+        environment: "production",
+        topic: "com.emeraldpi.barb",
+        sendKey: "secret",
+        state: "active",
+      },
+    },
+    registeredAt: "2026-12-04T11:00:00.000Z",
+  };
+}
+
+function storeHarness(records: DeviceRecord[] = []) {
+  const current = new Map(records.map((record) => [record.deviceId, structuredClone(record)]));
+  const store = {
+    getDevice: vi.fn(async (deviceId: string) => {
+      const record = current.get(deviceId);
+      return record === undefined ? undefined : structuredClone(record);
+    }),
+    listDevices: vi.fn(async () => [...current.values()].map((record) => structuredClone(record))),
+    removeDevice: vi.fn(async (deviceId: string) => current.delete(deviceId)),
+    mutateLedger: vi.fn(),
+  } as unknown as DeviceStore;
+  return { store, current };
+}
+
+function pluginStateHarness(values = new Map<string, unknown>()) {
+  const keyedStore = {
+    lookup: vi.fn(async (key: string) => values.get(key)),
+    register: vi.fn(async (key: string, value: unknown) => {
+      values.set(key, value);
+    }),
+  };
+  const openKeyedStore = vi.fn(() => keyedStore);
+  return {
+    values,
+    keyedStore,
+    openKeyedStore,
+    runtime: { state: { openKeyedStore } },
+  };
+}
+
+function apiHarness(options: {
+  makeCombined?: (callbacks: WatcherClientCallbacks) => FakeClient | Promise<FakeClient>;
+  makeApprovals?: (callbacks: WatcherClientCallbacks) => FakeClient | Promise<FakeClient>;
+  state?: ReturnType<typeof pluginStateHarness>;
+} = {}) {
+  const combinedClients: FakeClient[] = [];
+  const approvalClients: FakeClient[] = [];
+  const combinedOptions: ClientOptions[] = [];
+  const config = { gateway: { port: 18789 } };
+  const state = options.state ?? pluginStateHarness();
+  const api = {
+    config,
+    runtime: state.runtime,
+    logger: { warn: vi.fn(), error: vi.fn() },
+    createCombinedClient: vi.fn(async (clientOptions: ClientOptions, callbacks: WatcherClientCallbacks) => {
+      combinedOptions.push(clientOptions);
+      const client = (await options.makeCombined?.(callbacks)) ?? new FakeClient(callbacks);
+      combinedClients.push(client);
+      return client;
+    }),
+    createApprovalsClient: vi.fn(async (_config: unknown, callbacks: WatcherClientCallbacks) => {
+      const client = (await options.makeApprovals?.(callbacks)) ?? new FakeClient(callbacks);
+      approvalClients.push(client);
+      return client;
+    }),
+  };
+  return {
+    api,
+    combinedClients,
+    approvalClients,
+    combinedOptions,
+    state,
+  };
+}
+
+async function flush() {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe("gateway watcher", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("connects with the combined backend scopes and cap, then replays only recent pending approvals", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T12:00:00.000Z"));
+    const old = approval("approval-old", Date.now() - 10 * 60_000 - 1, Date.now() + 60_000);
+    const expired = approval("approval-expired", Date.now() - 60_000, Date.now());
+    const fresh = approval("approval-fresh", Date.now() - 60_000, Date.now() + 60_000);
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const notified: PushEvent[] = [];
+    const watcher = await startWatcher(harness.api, async (event) => {
+      notified.push(event);
+    }, store);
+    const client = harness.combinedClients[0]!;
+
+    expect(harness.combinedOptions).toEqual([{
+      clientDisplayName: "Barb Companion",
+      mode: "backend",
+      caps: ["exec-approvals"],
+      scopes: ["operator.approvals", "operator.pairing"],
+    }]);
+    expect(client.started).toBe(true);
+
+    client.requestHandler = async (method) => {
+      if (method === "exec.approval.list") {
+        return [old, { id: "malformed-approval" }, expired, fresh];
+      }
+      if (method === "device.pair.list") return { pending: [], paired: [] };
+      throw new Error(`unexpected request: ${method}`);
+    };
+    // Hello-ok reports effective scopes, not the handshake caps; the client options above
+    // prove that the combined connection requested exec-approvals.
+    await client.hello(["operator.approvals", "operator.pairing"]);
+
+    expect(watcher.status()).toMatchObject({
+      approvals: "live",
+      pairing: "subscribed",
+      pairingRevocationCheck: true,
+    });
+    expect(notified).toEqual([{
+      type: "approval",
+      eventId: "approval-fresh",
+      createdAtMs: fresh.createdAtMs,
+      expiresAtMs: fresh.expiresAtMs,
+      approvalId: "approval-fresh",
+      sessionKey: "agent:main:session-1",
+      agentId: "main",
+      replay: true,
+    }]);
+    expect(JSON.stringify(notified)).not.toContain("must not be forwarded");
+    expect(store.mutateLedger).not.toHaveBeenCalled();
+
+    await watcher.stop();
+  });
+
+  it("does not notify or write the ledger when an approval resolves", async () => {
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const notify = vi.fn();
+    const watcher = await startWatcher(harness.api, notify, store);
+    const client = harness.combinedClients[0]!;
+    client.requestHandler = async () => [];
+    await client.hello(["operator.approvals", "operator.pairing"], ["exec-approvals"]);
+    await client.event("exec.approval.resolved", {
+      id: "approval-1",
+      decision: "approved",
+    });
+
+    expect(notify).not.toHaveBeenCalled();
+    expect(store.mutateLedger).not.toHaveBeenCalled();
+    await watcher.stop();
+  });
+
+  it("marks pairing live only after receiving a request, skips silent and already-registered targets, and persists the observation", async () => {
+    const { store } = storeHarness([device("registered-device")]);
+    const harness = apiHarness();
+    const notify = vi.fn(async (_event: PushEvent) => {});
+    const watcher = await startWatcher(harness.api, notify, store);
+    const client = harness.combinedClients[0]!;
+    client.requestHandler = async () => [];
+    await client.hello(["operator.approvals", "operator.pairing"], ["exec-approvals"]);
+
+    expect(watcher.status().pairing).toBe("subscribed");
+    await client.event("device.pair.requested", {
+      requestId: "silent-request",
+      deviceId: "new-device",
+      silent: true,
+      ts: Date.now(),
+    });
+    await client.event("device.pair.requested", {
+      requestId: "existing-request",
+      deviceId: "registered-device",
+      silent: false,
+      ts: Date.now(),
+    });
+    expect(notify).not.toHaveBeenCalled();
+
+    await client.event("device.pair.requested", {
+      requestId: "new-request",
+      deviceId: "new-device",
+      displayName: "New phone",
+      platform: "iOS",
+      silent: false,
+      ts: Date.now(),
+      publicKey: "must not be forwarded",
+      scopes: ["operator.admin"],
+      remoteIp: "192.0.2.1",
+    });
+
+    expect(watcher.status().pairing).toBe("live");
+    expect(harness.state.keyedStore.register).toHaveBeenCalledWith(
+      "pairing-event-received",
+      true,
+    );
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+      type: "pairing",
+      eventId: "new-request",
+      requestId: "new-request",
+      deviceId: "new-device",
+      displayName: "New phone",
+      platform: "iOS",
+      silent: false,
+    }));
+    expect(JSON.stringify(notify.mock.calls)).not.toContain("must not be forwarded");
+    expect(JSON.stringify(notify.mock.calls)).not.toContain("192.0.2.1");
+    expect(JSON.stringify(notify.mock.calls)).not.toContain("operator.admin");
+
+    await watcher.stop();
+  });
+
+  it("restores the pairing live status only when the persisted receipt and current scope both exist", async () => {
+    const state = pluginStateHarness(new Map([["pairing-event-received", true]]));
+    const { store } = storeHarness();
+    const harness = apiHarness({ state });
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    const client = harness.combinedClients[0]!;
+    client.requestHandler = async () => [];
+    await client.hello(["operator.approvals", "operator.pairing"], ["exec-approvals"]);
+    expect(watcher.status().pairing).toBe("live");
+    await watcher.stop();
+
+    const withoutScope = apiHarness({ state });
+    const secondWatcher = await startWatcher(withoutScope.api, async () => {}, store);
+    withoutScope.combinedClients[0]!.connectError(new Error("operator.pairing scope refused"));
+    await flush();
+    expect(secondWatcher.status().pairing).toBe("unavailable");
+    await secondWatcher.stop();
+  });
+
+  it.each([
+    ["explicit pairing-scope refusal", "connect-error"],
+    ["missing granted pairing scope", "missing-scope"],
+  ])("falls back to the approvals helper after %s and never retries combined until restart", async (_label, reason) => {
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    const combined = harness.combinedClients[0]!;
+    combined.requestHandler = async () => [];
+
+    if (reason === "connect-error") {
+      combined.connectError(new Error("operator.pairing scope refused"));
+    } else {
+      await combined.hello(["operator.approvals"], ["exec-approvals"]);
+    }
+    await vi.waitFor(() => expect(harness.approvalClients).toHaveLength(1));
+
+    expect(combined.stopped).toBe(1);
+    expect(harness.api.createCombinedClient).toHaveBeenCalledTimes(1);
+    expect(watcher.status().pairing).toBe("unavailable");
+    expect(watcher.status().pairingRevocationCheck).toBe(false);
+    expect(watcher.status().reason).toMatch(/pairing scope/i);
+
+    const approvals = harness.approvalClients[0]!;
+    await approvals.hello(["operator.approvals"], ["approvals"]);
+    expect(watcher.status().approvals).toBe("live");
+    expect(approvals.requests.map(({ method }) => method)).toContain("exec.approval.list");
+
+    await watcher.stop();
+  });
+
+  it("falls back when a pairing scope-upgrade refusal omits the requested scope name", async () => {
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    const combined = harness.combinedClients[0]!;
+
+    combined.connectError({
+      code: "NOT_PAIRED",
+      details: {
+        code: "PAIRING_REQUIRED",
+        reason: "scope-upgrade",
+        requestId: "pairing-request",
+      },
+    });
+    await vi.waitFor(() => expect(harness.approvalClients).toHaveLength(1));
+
+    expect(combined.stopped).toBe(1);
+    expect(harness.api.createCombinedClient).toHaveBeenCalledTimes(1);
+    expect(watcher.status().pairing).toBe("unavailable");
+    await watcher.stop();
+  });
+
+  it("reports approvals unavailable when the approval scope is not granted", async () => {
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    const client = harness.combinedClients[0]!;
+    client.requestHandler = async () => [];
+    await client.hello(["operator.pairing"], []);
+
+    expect(watcher.status()).toMatchObject({
+      approvals: "unavailable",
+      pairing: "subscribed",
+      pairingRevocationCheck: true,
+    });
+    expect(harness.combinedOptions[0]?.caps).toEqual(["exec-approvals"]);
+    expect(client.requests.map(({ method }) => method)).toContain("device.pair.list");
+    expect(client.requests.map(({ method }) => method)).not.toContain("exec.approval.list");
+    await watcher.stop();
+  });
+
+  it("checks pending approval and pairing events by id and returns false without pairing scope", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T12:00:00.000Z"));
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    const client = harness.combinedClients[0]!;
+    client.requestHandler = async (method) => {
+      if (method === "exec.approval.list") {
+        return [approval("approval-pending", Date.now() - 1_000, Date.now() + 1_000)];
+      }
+      if (method === "device.pair.list") {
+        return {
+          pending: [{ requestId: "pairing-pending", deviceId: "new-device" }],
+          paired: [],
+        };
+      }
+      throw new Error(`unexpected request: ${method}`);
+    };
+    await client.hello(["operator.approvals", "operator.pairing"], ["exec-approvals"]);
+    const approvalEvent: PushEvent = {
+      type: "approval",
+      eventId: "approval-pending",
+      approvalId: "approval-pending",
+      createdAtMs: Date.now() - 1_000,
+      expiresAtMs: Date.now() + 1_000,
+    };
+    const pairingEvent: PushEvent = {
+      type: "pairing",
+      eventId: "pairing-pending",
+      requestId: "pairing-pending",
+      deviceId: "new-device",
+      createdAtMs: Date.now(),
+      silent: false,
+    };
+    expect(await watcher.isPending(approvalEvent)).toBe(true);
+    expect(await watcher.isPending(pairingEvent)).toBe(true);
+    expect(await watcher.isPending({ ...approvalEvent, approvalId: "not-pending" })).toBe(false);
+
+    await watcher.stop();
+
+    const noPairScope = apiHarness();
+    const fallbackWatcher = await startWatcher(noPairScope.api, async () => {}, store);
+    noPairScope.combinedClients[0]!.connectError(new Error("operator.pairing scope refused"));
+    await vi.waitFor(() => expect(noPairScope.approvalClients).toHaveLength(1));
+    expect(await fallbackWatcher.isPending(pairingEvent)).toBe(false);
+    expect(noPairScope.approvalClients[0]!.requests).toHaveLength(0);
+    await fallbackWatcher.stop();
+  });
+
+  it("revokes absent registrations only from complete paired lists and retries reconciliation on resolution", async () => {
+    vi.useFakeTimers();
+    const { store, current } = storeHarness([
+      device("still-paired"),
+      device("unpaired"),
+    ]);
+    const harness = apiHarness();
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    const client = harness.combinedClients[0]!;
+    let pairListCalls = 0;
+    client.requestHandler = async (method) => {
+      if (method === "exec.approval.list") return [];
+      if (method === "device.pair.list") {
+        pairListCalls += 1;
+        if (pairListCalls === 1) throw new Error("temporary failure");
+        if (pairListCalls === 2) return { paired: [{ deviceId: "still-paired" }] };
+        return {
+          pending: [],
+          paired: [{ deviceId: "still-paired" }],
+        };
+      }
+      throw new Error(`unexpected request: ${method}`);
+    };
+    await client.hello(["operator.approvals", "operator.pairing"], ["exec-approvals"]);
+    await flush();
+    expect(current.has("unpaired")).toBe(true);
+    expect(store.removeDevice).not.toHaveBeenCalled();
+
+    await client.event("device.pair.resolved", {
+      requestId: "resolved-request",
+      deviceId: "another-device",
+      decision: "approved",
+      ts: Date.now(),
+    });
+    await flush();
+    expect(store.removeDevice).not.toHaveBeenCalled();
+    expect(current.has("still-paired")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await flush();
+    expect(store.removeDevice).toHaveBeenCalledTimes(1);
+    expect(store.removeDevice).toHaveBeenCalledWith("unpaired");
+    await watcher.stop();
+  });
+
+  it("does not revoke a registration created while the paired list is in flight", async () => {
+    const { store, current } = storeHarness([device("already-paired")]);
+    const harness = apiHarness();
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    const client = harness.combinedClients[0]!;
+    client.requestHandler = async (method) => {
+      if (method === "exec.approval.list") return [];
+      if (method === "device.pair.list") {
+        current.set("just-registered", device("just-registered"));
+        return {
+          pending: [],
+          paired: [{ deviceId: "already-paired" }],
+        };
+      }
+      throw new Error(`unexpected request: ${method}`);
+    };
+
+    await client.hello(["operator.approvals", "operator.pairing"], ["exec-approvals"]);
+
+    expect(current.has("just-registered")).toBe(true);
+    expect(store.removeDevice).not.toHaveBeenCalled();
+    await watcher.stop();
+  });
+
+  it("starts pairing reconciliation without waiting for replay notification work", async () => {
+    const { store } = storeHarness([device("unpaired")]);
+    const harness = apiHarness();
+    let releaseNotify!: () => void;
+    const blockedNotify = new Promise<void>((resolve) => {
+      releaseNotify = resolve;
+    });
+    const watcher = await startWatcher(harness.api, async () => blockedNotify, store);
+    const client = harness.combinedClients[0]!;
+    client.requestHandler = async (method) => {
+      if (method === "exec.approval.list") {
+        return [approval("approval-live", Date.now(), Date.now() + 60_000)];
+      }
+      if (method === "device.pair.list") {
+        return { pending: [], paired: [] };
+      }
+      throw new Error(`unexpected request: ${method}`);
+    };
+
+    const hello = client.hello(["operator.approvals", "operator.pairing"], ["exec-approvals"]);
+    await vi.waitFor(() => expect(store.removeDevice).toHaveBeenCalledWith("unpaired"));
+
+    releaseNotify();
+    await hello;
+    await watcher.stop();
+  });
+
+  it("backs off approval-helper creation from one to thirty seconds and stop clears retries", async () => {
+    vi.useFakeTimers();
+    const { store } = storeHarness();
+    let failures = 0;
+    const harness = apiHarness({
+      makeApprovals: (callbacks) => {
+        failures += 1;
+        if (failures <= 7) throw new Error("temporary helper failure");
+        return new FakeClient(callbacks);
+      },
+    });
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    harness.combinedClients[0]!.connectError(new Error("operator.pairing scope refused"));
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(failures).toBe(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(failures).toBe(3);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(failures).toBe(4);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(failures).toBe(5);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(failures).toBe(6);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(failures).toBe(7);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(failures).toBe(8);
+
+    await watcher.stop();
+    expect(harness.approvalClients[0]?.stopped).toBe(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(failures).toBe(8);
+  });
+
+  it("stop releases clients and periodic subscriptions/timers", async () => {
+    vi.useFakeTimers();
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    const client = harness.combinedClients[0]!;
+    client.requestHandler = async () => [];
+    await client.hello(["operator.approvals", "operator.pairing"], ["exec-approvals"]);
+    await flush();
+
+    await watcher.stop();
+    expect(client.stopped).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(client.requests.filter(({ method }) => method === "device.pair.list")).toHaveLength(1);
+  });
+});
