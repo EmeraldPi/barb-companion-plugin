@@ -7,7 +7,7 @@
     "onStartup": true
   },
   "contracts": {
-    "conversationAccess": "read"
+    "conversationAccess": ["read"]
   },
   "configSchema": {
     "type": "object",

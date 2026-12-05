@@ -151,7 +151,7 @@ describe("parseConfig", () => {
 
     expect(manifest.id).toBe("barb-companion");
     expect(manifest.activation.onStartup).toBe(true);
-    expect(manifest.contracts.conversationAccess).toBe("read");
+    expect(manifest.contracts.conversationAccess).toEqual(["read"]);
     expect(manifest.configSchema.properties.push.properties.relayUrl.default)
       .toBe("<HOSTED_RELAY_URL>");
     expect(manifest.configSchema.properties.push.properties.relayUrl.default)
