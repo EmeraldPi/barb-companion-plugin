@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -9,9 +9,15 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { lock as acquireFileLock } from "proper-lockfile";
+import { normalizePrefs } from "./gate.js";
 import type {
   ActivityRegistration,
   DeviceRecord,
+  EventSwitches,
+  NotifPrefs,
+  NotifPrefsPatch,
+  SessionPreference,
   Snapshot,
   Target,
 } from "./types.js";
@@ -67,6 +73,8 @@ export interface DeviceStore {
   mutateLedger<T>(mutate: (ledger: Record<string, unknown>) => T): Promise<T>;
   registerTarget(id: string, params: RegisterTargetParams): Promise<DeviceRecord>;
   removeDevice(id: string): Promise<boolean>;
+  getPrefs(id: string): Promise<NotifPrefs>;
+  patchPrefs(id: string, patch: NotifPrefsPatch): Promise<NotifPrefs>;
   snapshot(
     id: string,
     kind?: TargetKind,
@@ -141,6 +149,64 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return isRecord(value);
 }
 
+function defaultPrefs(): NotifPrefs {
+  return {
+    paused: false,
+    pausedUntil: null,
+    events: {
+      replies: true,
+      approvals: true,
+      pairing: true,
+      liveActivity: true,
+    },
+    includeBackground: false,
+    sessions: {},
+  };
+}
+
+function parsePrefs(value: unknown, now: number): NotifPrefs {
+  const defaults = defaultPrefs();
+  if (!isRecord(value)) return defaults;
+
+  const events: EventSwitches = { ...defaults.events };
+  if (isRecord(value.events)) {
+    for (const key of Object.keys(events) as Array<keyof EventSwitches>) {
+      if (typeof value.events[key] === "boolean") {
+        events[key] = value.events[key] as boolean;
+      }
+    }
+  }
+
+  const sessions: Record<string, SessionPreference> = {};
+  if (isRecord(value.sessions)) {
+    for (const [key, session] of Object.entries(value.sessions)) {
+      if (
+        key.length > 0 &&
+        isRecord(session) &&
+        session.muted === true &&
+        (session.until === undefined || isString(session.until))
+      ) {
+        sessions[key] = {
+          muted: true,
+          ...(isString(session.until) ? { until: session.until } : {}),
+        };
+      }
+    }
+  }
+
+  return normalizePrefs({
+    paused: typeof value.paused === "boolean" ? value.paused : defaults.paused,
+    pausedUntil: value.pausedUntil === null || isString(value.pausedUntil)
+      ? value.pausedUntil
+      : defaults.pausedUntil,
+    events,
+    includeBackground: typeof value.includeBackground === "boolean"
+      ? value.includeBackground
+      : defaults.includeBackground,
+    sessions,
+  }, now);
+}
+
 function isJournal(value: unknown): value is RegistrationTransferJournal {
   return isRecord(value) &&
     value.version === 1 &&
@@ -172,7 +238,9 @@ function enqueue<T>(queue: QueueState, operation: () => Promise<T>): Promise<T> 
   return result;
 }
 
-function createDeviceLocks() {
+function createDeviceLocks(
+  withProcessLock: <T>(id: string, fn: () => T | Promise<T>) => Promise<T>,
+) {
   const tails = new Map<string, Promise<void>>();
 
   async function withLock<T>(id: string, fn: () => T | Promise<T>): Promise<T> {
@@ -186,7 +254,7 @@ function createDeviceLocks() {
     await previous;
 
     try {
-      return await fn();
+      return await withProcessLock(id, fn);
     } finally {
       release();
       if (tails.get(id) === tail) tails.delete(id);
@@ -291,10 +359,41 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
   };
   const writerQueue: QueueState = { tail: Promise.resolve() };
   const ownershipQueue: QueueState = { tail: Promise.resolve() };
-  const locks = createDeviceLocks();
   const logger = options.logger ?? { error: (message: string) => console.error(message) };
   const now = options.now ?? (() => new Date());
   const createRegistrationId = options.createRegistrationId ?? randomUUID;
+
+  async function withProcessLock<T>(
+    target: string,
+    operation: () => T | Promise<T>,
+  ): Promise<T> {
+    const release = await acquireFileLock(target, {
+      realpath: false,
+      stale: 30_000,
+      update: 10_000,
+      retries: {
+        retries: 120,
+        factor: 1.2,
+        minTimeout: 10,
+        maxTimeout: 250,
+        randomize: true,
+      },
+    });
+    try {
+      return await operation();
+    } finally {
+      await release();
+    }
+  }
+
+  const locks = createDeviceLocks((id, operation) =>
+    withProcessLock(
+      join(directory, `.device-${createHash("sha256").update(id).digest("hex")}`),
+      operation,
+    )
+  );
+  const withStoreLock = <T>(operation: () => T | Promise<T>) =>
+    withProcessLock(join(directory, ".store-state"), operation);
 
   async function ensureDirectory(): Promise<void> {
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -402,9 +501,13 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
     await unlink(files.transfer);
   }
 
-  async function readCurrentData(): Promise<StoreData> {
+  async function readCurrentDataUnlocked(): Promise<StoreData> {
     await recoverTransfer();
     return loadData();
+  }
+
+  async function readCurrentData(): Promise<StoreData> {
+    return withStoreLock(readCurrentDataUnlocked);
   }
 
   async function removeTransferJournal(): Promise<void> {
@@ -417,8 +520,10 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
 
   await enqueue(writerQueue, async () => {
     await ensureDirectory();
-    await recoverTransfer();
-    await writeAll(await loadData());
+    await withStoreLock(async () => {
+      await recoverTransfer();
+      await writeAll(await loadData());
+    });
   });
 
   async function registerRelayTarget(
@@ -475,12 +580,14 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
       locks.withLock(id, fn),
 
     mutateLedger<T>(mutate: (ledger: Record<string, unknown>) => T) {
-      return enqueue(writerQueue, async () => {
-        const data = await readCurrentData();
-        const result = mutate(data.ledger);
-        await atomicWrite(files.ledger, data.ledger);
-        return result;
-      });
+      return enqueue(writerQueue, () =>
+        withStoreLock(async () => {
+          const data = await readCurrentDataUnlocked();
+          const result = mutate(data.ledger);
+          await atomicWrite(files.ledger, data.ledger);
+          return result;
+        })
+      );
     },
 
     async registerTarget(id, params) {
@@ -525,28 +632,30 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
           };
 
           return enqueue(writerQueue, async () => {
-            await recoverTransfer();
-            const latest = await loadData();
-            const latestOwners = latest.devices
-              .filter(
-                (device) =>
-                  device.deviceId !== id &&
-                  device.targets.alert.token.toLowerCase() ===
-                    params.alert.token.toLowerCase(),
-              )
-              .map((device) => device.deviceId);
-            if (latestOwners.some((ownerId) => !lockIds.includes(ownerId))) {
-              throw new Error("device ownership changed during registration");
-            }
-            const journal: RegistrationTransferJournal = {
-              version: 1,
-              record,
-              removeDeviceIds: latestOwners,
-            };
-            await atomicWrite(files.transfer, journal);
-            await applyTransferJournal(journal);
-            await removeTransferJournal();
-            return structuredClone(record);
+            return withStoreLock(async () => {
+              await recoverTransfer();
+              const latest = await loadData();
+              const latestOwners = latest.devices
+                .filter(
+                  (device) =>
+                    device.deviceId !== id &&
+                    device.targets.alert.token.toLowerCase() ===
+                      params.alert.token.toLowerCase(),
+                )
+                .map((device) => device.deviceId);
+              if (latestOwners.some((ownerId) => !lockIds.includes(ownerId))) {
+                throw new Error("device ownership changed during registration");
+              }
+              const journal: RegistrationTransferJournal = {
+                version: 1,
+                record,
+                removeDeviceIds: latestOwners,
+              };
+              await atomicWrite(files.transfer, journal);
+              await applyTransferJournal(journal);
+              await removeTransferJournal();
+              return structuredClone(record);
+            });
           });
         });
       });
@@ -555,19 +664,68 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
     async removeDevice(id) {
       return enqueue(ownershipQueue, () =>
         locks.withLock(id, () =>
-          enqueue(writerQueue, async () => {
-            await recoverTransfer();
-            const data = await loadData();
-            const nextDevices = data.devices.filter((record) => record.deviceId !== id);
-            const hadDevice = nextDevices.length !== data.devices.length;
-            const hadPrefs = Object.hasOwn(data.prefs, id);
-            if (!hadDevice && !hadPrefs) return false;
-            data.devices = nextDevices;
-            delete data.prefs[id];
-            await atomicWrite(files.devices, data.devices);
+          enqueue(writerQueue, () =>
+            withStoreLock(async () => {
+              await recoverTransfer();
+              const data = await loadData();
+              const nextDevices = data.devices.filter((record) => record.deviceId !== id);
+              const hadDevice = nextDevices.length !== data.devices.length;
+              const hadPrefs = Object.hasOwn(data.prefs, id);
+              if (!hadDevice && !hadPrefs) return false;
+              data.devices = nextDevices;
+              delete data.prefs[id];
+              await atomicWrite(files.devices, data.devices);
+              await atomicWrite(files.prefs, data.prefs);
+              return true;
+            })
+          ),
+        ),
+      );
+    },
+
+    async getPrefs(id) {
+      return enqueue(writerQueue, async () => {
+        const data = await readCurrentData();
+        return parsePrefs(data.prefs[id], now().getTime());
+      });
+    },
+
+    async patchPrefs(id, patch) {
+      return locks.withLock(id, () =>
+        enqueue(writerQueue, () =>
+          withStoreLock(async () => {
+            const data = await readCurrentDataUnlocked();
+            const current = parsePrefs(data.prefs[id], now().getTime());
+            const next: NotifPrefs = {
+              ...current,
+              ...(patch.paused === undefined ? {} : { paused: patch.paused }),
+              ...(patch.pausedUntil === undefined
+                ? {}
+                : { pausedUntil: patch.pausedUntil }),
+              ...(patch.includeBackground === undefined
+                ? {}
+                : { includeBackground: patch.includeBackground }),
+              events: {
+                ...current.events,
+                ...(patch.events ?? {}),
+              },
+              sessions: { ...current.sessions },
+            };
+            for (const [sessionKey, preference] of Object.entries(
+              patch.sessions ?? {},
+            )) {
+              if (preference === null) {
+                delete next.sessions[sessionKey];
+              } else {
+                next.sessions[sessionKey] = structuredClone(preference);
+              }
+            }
+
+            const normalized = normalizePrefs(next, now().getTime());
+            data.prefs[id] = normalized;
             await atomicWrite(files.prefs, data.prefs);
-            return true;
-          }),
+            return structuredClone(normalized);
+          })
         ),
       );
     },
@@ -615,25 +773,27 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
           throw new Error("device mutation cannot change the device id");
         }
 
-        return enqueue(writerQueue, async () => {
-          await recoverTransfer();
-          const latest = await loadData();
-          const latestRecord = latest.devices.find(
-            (record) => record.deviceId === snapshot.deviceId,
-          );
-          if (
-            latestRecord === undefined ||
-            latestRecord.registrationId !== snapshot.registrationId ||
-            !sameTarget(targetForSnapshot(latestRecord, snapshot), snapshot)
-          ) {
-            return false;
-          }
-          latest.devices = latest.devices.map((record) =>
-            record.deviceId === snapshot.deviceId ? updated : record,
-          );
-          await atomicWrite(files.devices, latest.devices);
-          return true;
-        });
+        return enqueue(writerQueue, () =>
+          withStoreLock(async () => {
+            await recoverTransfer();
+            const latest = await loadData();
+            const latestRecord = latest.devices.find(
+              (record) => record.deviceId === snapshot.deviceId,
+            );
+            if (
+              latestRecord === undefined ||
+              latestRecord.registrationId !== snapshot.registrationId ||
+              !sameTarget(targetForSnapshot(latestRecord, snapshot), snapshot)
+            ) {
+              return false;
+            }
+            latest.devices = latest.devices.map((record) =>
+              record.deviceId === snapshot.deviceId ? updated : record,
+            );
+            await atomicWrite(files.devices, latest.devices);
+            return true;
+          })
+        );
       });
     },
 

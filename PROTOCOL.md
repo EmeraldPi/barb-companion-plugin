@@ -108,13 +108,15 @@ field names: none. The owner's actual hook values, granted watcher scope/cap,
 and receipt of a live pairing request remain unknown; the source evidence above
 is not presented as live observation.
 
-`openclaw plugins validate` loads the manifest, then requires a runtime entry
-with tool/feature authoring metadata. This hook-only package has no Task 7
-entry yet, so the validator stops at the missing `src/index.ts`; pointing it at
-`src/config.ts` stops because that module does not expose tool/feature metadata.
-This command validates tool/feature authoring and is not a generic hook-plugin
-validator. No startup entry was added to Task 2; complete startup validation
-remains in Task 7.
+At OpenClaw 2026.12.1, `openclaw plugins validate` is the tool/feature
+authoring validator: it requires metadata attached by `defineToolPlugin` or
+`defineFeaturePlugin` (read by the host's `getToolPluginMetadata`) and validates generated
+`contracts.tools`, config schema, and `package.json.openclaw.extensions`.
+Barb Companion is a hook/service/RPC plugin and intentionally registers no
+tools or features, so it uses the standard plugin-entry identity metadata
+instead. The generic validator is not a hook-plugin validator; no placeholder
+tool or feature capability is added merely to make that command accept this
+plugin.
 
 ## Configuration
 
@@ -132,10 +134,156 @@ sanitized `displayUrl` and `reason`; never expose or log the raw `relayUrl`.
 `push.relaySecret` is a sensitive, advanced setting for self-hosted relays
 only.
 
+## RPC contract — protocol 1
+
+The caller's device is always the authenticated OpenClaw connection's
+`client.connect.device.id`. No RPC accepts a device ID. A request without an
+authenticated device identity fails with `FORBIDDEN`. Unknown parameters and
+unknown object keys fail with `INVALID_REQUEST`; unavailable runtime or relay
+operations fail with `UNAVAILABLE`.
+
+| Method | Required scope | Parameters | Success result |
+| --- | --- | --- | --- |
+| `barb.status` | `operator.read` | none | `BarbStatus` below |
+| `barb.push.register` | `operator.write` | `{pushToken, environment, bundleId?, clientRegistrationId}` | `{ok: true, device}` |
+| `barb.push.unregister` | `operator.write` | none | `{ok: true, removed: boolean}` |
+| `barb.push.test` | `operator.write` | `{kind?: "alert"}` | relay/APNs test result |
+| `barb.prefs.get` | `operator.read` | none | `NotifPrefs` below |
+| `barb.prefs.patch` | `operator.write` | partial preference object | merged `NotifPrefs` |
+
+### Device registration
+
+- `pushToken` is a hexadecimal APNs token. `environment` is exactly
+  `"sandbox"` or `"production"`.
+- `bundleId` is optional and defaults to the only allowed APNs topic,
+  `"com.emeraldpi.barb"`. Any other value is rejected; the client cannot
+  choose an arbitrary topic.
+- `clientRegistrationId` must be 16–64 ASCII characters matching the fully
+  anchored expression `[A-Za-z0-9-]{16,64}`.
+- Live Activity start-token registration is not available in protocol 1.
+  Supplying `liveActivityStartToken` fails with `INVALID_REQUEST` and the exact
+  message `live activities unsupported by this plugin version`. There are no
+  `barb.activity.*` methods in this phase; `features.liveActivity` is `false`.
+- The plugin obtains send keys only from `/v1/register`. It calls the relay
+  before changing local state. A failed or rejected relay registration returns
+  `UNAVAILABLE` and leaves an existing registration unchanged. A successful
+  registration replaces the device's targets, assigns a new internal
+  `registrationId`, and keeps that device's preferences. Reinstalling with
+  the same alert token transfers ownership to the new gateway device and
+  removes the older record and its preferences.
+- Unregister removes the local device record and its notification preferences.
+  It does not revoke the APNs token at Apple or erase already delivered
+  notifications.
+- `openclaw barb-companion devices list` prints redacted device JSON;
+  `openclaw barb-companion devices remove <deviceId>` removes that record and
+  its preferences. Removal shares process-wide device and store locks with the
+  gateway, so a separate CLI process serializes with registration and state
+  writes.
+
+### Status
+
+`barb.status` returns the following shape. `device` describes only the
+authenticated caller; `deviceCount` counts all registered devices.
+
+```ts
+type BarbStatus = {
+  version: string;
+  protocol: 1;
+  features: { liveActivity: false };
+  mode: "rich" | "private" | "invalid";
+  relay: {
+    url: string;
+    reachable?: boolean;
+    contractOk?: boolean;
+    lastError?: string;
+  };
+  events: {
+    replies: boolean;
+    approvals: boolean;
+    pairing: boolean;
+    liveActivity: boolean;
+  };
+  conversationAccess: boolean;
+  watcher: {
+    approvals: "live" | "connecting" | "unavailable";
+    pairing: "live" | "subscribed" | "unavailable";
+    pairingRevocationCheck: boolean;
+    reason?: string;
+  };
+  device: {
+    state: "none" | "active" | "invalid";
+    clientRegistrationId?: string;
+    environment?: "sandbox" | "production";
+    topic?: string;
+    tokenSha256?: string; // full hexadecimal SHA-256; never the raw token
+    registeredAt?: string;
+    invalidReason?: string;
+  };
+  deviceCount: number;
+};
+```
+
+Relay health comes from cached `GET /health`. Concurrent status requests share
+one probe; probes refresh no more often than once per five minutes and wait no
+longer than two seconds. `reachable` reports an HTTP 200 health response with
+`ok: true`; `contractOk` is true only when `contract` includes `"v1"`. A
+reachable relay that omits `"v1"` reports `contractOk: false` and writes a
+content-free diagnostic. Relay status and CLI output never contain APNs
+tokens, relay send keys, notification content, or registration secrets.
+`conversationAccess` reflects the plugin's effective conversation-hook policy;
+an explicit `false` at
+`plugins.entries.barb-companion.hooks.allowConversationAccess` overrides the
+manifest capability grant and is reported as `false`.
+
+Barb reconciles the complete registration tuple
+`{state: "active", clientRegistrationId, environment, topic, tokenSha256}`.
+Any mismatch requires a fresh registration.
+
+### Preferences
+
+```ts
+type NotifPrefs = {
+  paused: boolean; // default false; pairing alerts ignore pause
+  pausedUntil: string | null; // ISO 8601; expired values normalize on read
+  events: {
+    replies: boolean;
+    approvals: boolean;
+    pairing: boolean;
+    liveActivity: boolean;
+  }; // all true by default
+  includeBackground: boolean; // default false
+  sessions: Record<string, { muted: true; until?: string }>;
+};
+```
+
+`barb.prefs.patch` merges top-level fields, merges `events` one key at a time,
+and merges `sessions` one session key at a time. A session value of `null`
+deletes that mute. It does not replace unspecified event switches or session
+mutes. An expired `pausedUntil` is normalized to `paused: false` and
+`pausedUntil: null`; a session mute with a past `until` remains in the stored
+map but no longer suppresses notifications.
+
+Pairing alerts intentionally ignore a device's pause setting; this security
+exception ensures new-device approval requests are not hidden. Approval alerts
+intentionally ignore a session mute; a muted conversation does not hide a
+command approval. The event's gateway-wide and per-device event switches still
+apply.
+
+### Push test
+
+`barb.push.test` sends an alert regardless of pause, event switches, and session
+mutes, using the configured `rich` or `private` mode. An invalid content mode
+fails with `UNAVAILABLE` and the exact message `unsupported content mode`.
+`{kind: "activity"}` fails with `INVALID_REQUEST` and the exact message
+`live activities unsupported by this plugin version`. A successful test
+returns the relay/APNs result (including `ok`, `apnsStatus`, and a safe APNs
+`reason` when present); normal result classification still updates an invalid
+device token.
+
 ## Push data
 
 Every notification has a `data` object with `v: 1`, a `type`, and `rid`, the
-client registration id for the registration that received it:
+client registration ID of the registration that received it:
 
 | Type | Additional routing fields |
 | --- | --- |
@@ -149,8 +297,28 @@ contain an agent name, session label, and a reply preview; private mode uses
 generic text. Approval and pairing alerts never include command text,
 working directories, remote IP addresses, public keys, or scopes.
 
-Pairing alerts ignore the device's pause setting. Approval alerts ignore a
-session mute. These are intentional security/attention exceptions.
+## OpenClaw evidence and deferred findings (§9)
 
-This initial protocol file records the shared payload and configuration
-contracts. The `barb.*` RPC shapes are documented alongside their wiring.
+Compatibility is pinned to OpenClaw 2026.12.1. Source inspection confirms
+`agent_end` provides `runId?`, `messages`, `success`, and `error?`; its context
+provides `runId?`, `sessionKey?`, `sessionId?`, and `trigger?`. Explicit
+failure/abort runs are skipped. Without an explicit failure signal, a reply is
+sent only when final assistant text exists and is not a meta reply. The hook
+context has no session-kind field, so `trigger` is used when available and
+otherwise the session-key pattern filter is used for background sessions.
+
+The owner's live gateway was not available for observation. The actual hook
+values, granted watcher scopes, and receipt of a pairing event remain unknown.
+The watcher reports approvals and pairing separately; pairing is only `"live"`
+after an actual pairing request event, not merely after subscription.
+
+The inspected OpenClaw release does not provide a reliable pairing-removal
+broadcast. `device.pair.resolved` reports a request decision, not unpairing.
+Registrations are therefore reconciled only against a complete successful
+`device.pair.list` response at connect and on a ten-minute poll; failed or
+partial reads never revoke a local registration.
+
+Live Activity start-signal selection (`before_agent_run` or session-change
+observation), in-app install flow, Live Activity RPCs, and silent approval
+resolution notifications are deferred to later phases. No such method or
+behavior is advertised by protocol 1.

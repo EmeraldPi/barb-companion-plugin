@@ -459,6 +459,62 @@ describe("durable device store", () => {
     expect(sameDeviceSecondStarted).toBe(true);
   });
 
+  it("serializes CLI-style removal with a gateway store instance", async () => {
+    const { store: gatewayStore } = await makeHarness();
+    const stateDir = roots[roots.length - 1]!;
+    await gatewayStore.registerTarget("device-1", registration("a".repeat(64)));
+    const cliStore = await createStore({ stateDir });
+
+    let signalLocked!: () => void;
+    let releaseLock!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      signalLocked = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    const gatewayOperation = gatewayStore.withDeviceLock("device-1", async () => {
+      signalLocked();
+      await gate;
+    });
+    await locked;
+
+    let removeFinished = false;
+    const removal = cliStore.removeDevice("device-1").then((removed) => {
+      removeFinished = true;
+      return removed;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(removeFinished).toBe(false);
+
+    releaseLock();
+    await gatewayOperation;
+    await expect(removal).resolves.toBe(true);
+    await expect(gatewayStore.getDevice("device-1")).resolves.toBeUndefined();
+  });
+
+  it("waits for another store instance before writing shared state files", async () => {
+    const { store: gatewayStore, directory } = await makeHarness();
+    const stateDir = roots[roots.length - 1]!;
+    const cliStore = await createStore({ stateDir });
+    const stateLock = join(directory, ".store-state.lock");
+    await mkdir(stateLock);
+
+    let writeFinished = false;
+    const write = cliStore.patchPrefs("device-1", { paused: true }).then((prefs) => {
+      writeFinished = true;
+      return prefs;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(writeFinished).toBe(false);
+
+    await rm(stateLock, { recursive: true, force: true });
+    await expect(write).resolves.toMatchObject({ paused: true });
+    await expect(gatewayStore.getPrefs("device-1")).resolves.toMatchObject({
+      paused: true,
+    });
+  });
+
   it("removes both the record and its preferences on explicit device removal", async () => {
     const { store, directory } = await makeHarness();
     await store.registerTarget("device-1", registration("a".repeat(64)));

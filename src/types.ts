@@ -80,6 +80,14 @@ export interface NotifPrefs {
   sessions: Record<string, SessionPreference>;
 }
 
+export interface NotifPrefsPatch {
+  paused?: boolean;
+  pausedUntil?: string | null;
+  events?: Partial<EventSwitches>;
+  includeBackground?: boolean;
+  sessions?: Record<string, SessionPreference | null>;
+}
+
 interface PushEventBase {
   eventId: string;
   createdAtMs: number;

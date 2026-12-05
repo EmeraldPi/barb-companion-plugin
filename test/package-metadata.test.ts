@@ -9,7 +9,9 @@ type PeerMetadata = {
 
 const packagePath = fileURLToPath(new URL("../package.json", import.meta.url));
 const lockPath = fileURLToPath(new URL("../package-lock.json", import.meta.url));
-const packageJson = JSON.parse(readFileSync(packagePath, "utf8")) as PeerMetadata;
+const packageJson = JSON.parse(readFileSync(packagePath, "utf8")) as PeerMetadata & {
+  openclaw?: { extensions?: string[] };
+};
 const packageLock = JSON.parse(readFileSync(lockPath, "utf8")) as {
   packages: Record<string, PeerMetadata>;
 };
@@ -28,5 +30,9 @@ describe("OpenClaw peer metadata", () => {
 
   it("does not resolve the OpenClaw host runtime into the project lockfile", () => {
     expect(packageLock.packages["node_modules/openclaw"]).toBeUndefined();
+  });
+
+  it("points OpenClaw at the package-root TypeScript entry", () => {
+    expect(packageJson.openclaw?.extensions).toEqual(["./index.ts"]);
   });
 });

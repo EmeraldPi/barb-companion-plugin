@@ -6,6 +6,11 @@
   "private": true,
   "type": "module",
   "main": "./index.ts",
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
   "files": [
     "index.ts",
     "openclaw.plugin.json",
@@ -31,8 +36,12 @@
   },
   "devDependencies": {
     "@types/node": "^22.19.0",
+    "@types/proper-lockfile": "^4.1.4",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "proper-lockfile": "^4.1.2"
   }
 }
