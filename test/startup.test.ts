@@ -10,7 +10,6 @@ import {
 } from "../src/index.js";
 import { createRelayClient } from "../src/relay-client.js";
 import { createStore } from "../src/store.js";
-import type { PushEvent } from "../src/types.js";
 import type { WatcherClientCallbacks } from "../src/triggers/watcher.js";
 
 type CommandAction = (...args: unknown[]) => unknown;

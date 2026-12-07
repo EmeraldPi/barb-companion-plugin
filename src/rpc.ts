@@ -339,8 +339,7 @@ export function createRelayHealthProbe(options: {
       lastError: "relay health check failed",
     }));
 
-    let probe!: Promise<RelayHealthStatus>;
-    probe = Promise.race([health, timedOut])
+    const probe: Promise<RelayHealthStatus> = Promise.race([health, timedOut])
       .then((result) => {
         cached = result;
         if (result.contractOk === false) {

@@ -62,7 +62,9 @@ function readManifest(pluginRoot: string): VendorManifest {
   try {
     value = JSON.parse(readFileSync(manifestPath, "utf8"));
   } catch (error) {
-    throw new Error(`invalid vendoring manifest JSON: ${String(error)}`);
+    throw new Error(`invalid vendoring manifest JSON: ${String(error)}`, {
+      cause: error,
+    });
   }
 
   if (

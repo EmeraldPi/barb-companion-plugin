@@ -12,7 +12,6 @@ const GATEWAY_RUNTIME_IMPORT = "openclaw/plugin-sdk/gateway-runtime";
 const APPROVALS_SCOPE = "operator.approvals";
 const PAIRING_SCOPE = "operator.pairing";
 const APPROVALS_CAP = "exec-approvals";
-const APPROVALS_HELPER_CAP = "approvals";
 const MAX_REPLAY_AGE_MS = 10 * 60 * 1_000;
 const PAIRING_RECONCILE_INTERVAL_MS = 10 * 60 * 1_000;
 const INITIAL_RETRY_MS = 1_000;

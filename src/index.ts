@@ -222,6 +222,8 @@ export function createBarbCompanionPlugin(
               : { registerWithRelay: (request) => relay!.register(request) }),
           });
           ledger = await createLedger(store);
+          // The dispatcher is wired first; the watcher exists after startWatcher resolves.
+          // eslint-disable-next-line prefer-const
           let activeWatcher: GatewayWatcher | undefined;
           const unavailableRelay = {
             async register() {

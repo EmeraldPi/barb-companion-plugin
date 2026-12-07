@@ -9,7 +9,7 @@ import {
   createRelayHealthProbe,
   registerRpcMethods,
 } from "../src/rpc.js";
-import { createStore, type DeviceStore } from "../src/store.js";
+import { createStore } from "../src/store.js";
 import type { WatcherStatus } from "../src/types.js";
 import type { RegisterRequest } from "../src/wire/v1.js";
 

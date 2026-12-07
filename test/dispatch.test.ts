@@ -157,8 +157,7 @@ describe("push dispatcher", () => {
   it("sends to eligible devices only and reserves each ledger entry before the relay call", async () => {
     const one = "a".repeat(64);
     const two = "b".repeat(64);
-    let setup!: Awaited<ReturnType<typeof harness>>;
-    setup = await harness({
+    const setup = await harness({
       preferences: {
         muted: prefs({
           sessions: { "agent:main:session-1": { muted: true } },
@@ -636,12 +635,11 @@ describe("push dispatcher", () => {
         let at = NOW;
         let sleepCalls = 0;
         let pendingChecks = 0;
-        let setup!: Awaited<ReturnType<typeof harness>>;
         const event = {
           ...approval("approval-retry-boundary"),
           expiresAtMs: NOW + 60_000,
         };
-        setup = await harness({
+        const setup = await harness({
           preferences: { "device-1": prefs() },
           send: async () => ({
             status: 502,
@@ -733,8 +731,7 @@ describe("push dispatcher", () => {
   });
 
   it("rechecks registration after the pending approval lookup", async () => {
-    let setup!: Awaited<ReturnType<typeof harness>>;
-    setup = await harness({
+    const setup = await harness({
       send: async () => ({
         status: 502,
         body: { ok: false, error: "apns_unavailable" },
@@ -842,7 +839,7 @@ describe("push dispatcher", () => {
       signalRegistrationStarted = resolve;
     });
     const setup = await harness({
-      register: async (request) => {
+      register: async (_request) => {
         registrationCount += 1;
         if (registrationCount === 2) {
           signalRegistrationStarted();

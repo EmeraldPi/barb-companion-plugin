@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["plugin-v*"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify checked SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Install from lockfile
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Read vendored relay tag
+        id: relay
+        shell: bash
+        run: |
+          tag="$(node --input-type=commonjs -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync("src/wire/VENDORED.json", "utf8")).tag)')"
+          if [[ ! "$tag" =~ ^relay-v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+            echo "Invalid relay vendor tag: $tag" >&2
+            exit 1
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: EmeraldPi/barb-push-relay
+          ref: ${{ steps.relay.outputs.tag }}
+          path: barb-push-relay
+          fetch-depth: 0
+      - name: Verify vendored wire bytes and tag pin
+        env:
+          BARB_PUSH_RELAY_REPO: ${{ github.workspace }}/barb-push-relay
+        run: npm run check:wire
+      - name: Run tests, including all contract fixtures
+        run: npm test

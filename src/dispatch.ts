@@ -442,11 +442,11 @@ export function createDispatcher(options: DispatcherOptions): PushDispatcher {
     }
     await retrySleep(delay);
 
-    let pending = false;
+    let pending: boolean;
     try {
       pending = await options.watcher.isPending(event);
     } catch {
-      pending = false;
+      return;
     }
     if (!pending) return;
 
@@ -471,8 +471,7 @@ export function createDispatcher(options: DispatcherOptions): PushDispatcher {
   }
 
   function trackRetry(task: Promise<void>): void {
-    let tracked!: Promise<void>;
-    tracked = task
+    const tracked = task
       .catch(() => {
         try {
           logger.warn("Barb Companion could not retry a push notification.");

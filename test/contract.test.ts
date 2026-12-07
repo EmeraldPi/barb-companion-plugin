@@ -184,7 +184,7 @@ describe("relay v1 contract fixtures", () => {
       const sequence = await readJson<SequenceFixture>(file);
       const captured: CapturedRequest[] = [];
       let stepIndex = 0;
-      let currentStep = sequence.steps[stepIndex]!;
+      let currentStep: SequenceFixture["steps"][number];
       const client = createRelayClient({
         relayUrl: "https://relay.example",
         ...(validateFixtureConfig(sequence.config ?? {}).registerSecret === undefined
