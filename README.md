@@ -15,6 +15,9 @@ openclaw plugins install @emeraldpi/barb-companion-plugin
 For local development, install the absolute path to this checkout:
 
 ```sh
+cd /absolute/path/to/barb-companion-plugin
+npm ci --include=dev
+npm run build
 openclaw plugins install /absolute/path/to/barb-companion-plugin
 ```
 

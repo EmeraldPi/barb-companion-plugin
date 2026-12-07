@@ -32,6 +32,8 @@ jobs:
         run: npm run lint
       - name: Typecheck
         run: npm run typecheck
+      - name: Build plugin runtime
+        run: npm run build
       - name: Read vendored relay tag
         id: relay
         shell: bash

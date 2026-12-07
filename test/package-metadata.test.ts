@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 type PeerMetadata = {
+  main?: string;
   peerDependencies?: Record<string, string>;
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 };
@@ -35,8 +36,11 @@ describe("OpenClaw peer metadata", () => {
     expect(packageLock.packages["node_modules/openclaw"]).toBeUndefined();
   });
 
-  it("points OpenClaw at the package-root TypeScript entry", () => {
-    expect(packageJson.openclaw?.extensions).toEqual(["./index.ts"]);
+  it("points the package and OpenClaw at the compiled runtime entry", () => {
+    expect(packageJson.main).toBe("./dist/index.js");
+    expect(packageJson.openclaw?.extensions).toEqual(["./dist/index.js"]);
+    expect(packageJson.files).toContain("dist");
+    expect(packageJson.scripts?.build).toBe("tsc -p tsconfig.build.json");
   });
 
   it("includes privacy documentation in the published package", () => {

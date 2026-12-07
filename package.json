@@ -9,13 +9,14 @@
     "url": "https://github.com/EmeraldPi/barb-companion-plugin.git"
   },
   "type": "module",
-  "main": "./index.ts",
+  "main": "./dist/index.js",
   "openclaw": {
     "extensions": [
-      "./index.ts"
+      "./dist/index.js"
     ]
   },
   "files": [
+    "dist",
     "index.ts",
     "openclaw.plugin.json",
     "src",
@@ -27,6 +28,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "lint": "eslint src test scripts eslint.config.js index.ts",
     "typecheck": "tsc --noEmit",
