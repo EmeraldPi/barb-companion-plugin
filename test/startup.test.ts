@@ -8,11 +8,19 @@ import {
   createBarbCompanionPlugin,
   pluginAuthoringMetadata,
 } from "../src/index.js";
+import type { BarbContext } from "../src/command.js";
 import { createRelayClient } from "../src/relay-client.js";
 import { createStore } from "../src/store.js";
 import type { WatcherClientCallbacks } from "../src/triggers/watcher.js";
 
 type CommandAction = (...args: unknown[]) => unknown;
+type BarbCommandDefinition = {
+  name: string;
+  description: string;
+  acceptsArgs: boolean;
+  requireAuth: boolean;
+  handler: (ctx: BarbContext) => Promise<{ text: string }>;
+};
 
 class FakeCommand {
   readonly children = new Map<string, FakeCommand>();
@@ -158,6 +166,8 @@ describe("plugin entry and startup wiring", () => {
     const methods = new Map<string, RegisteredMethod>();
     const hooks = new Map<string, (event: unknown, context: unknown) => Promise<void>>();
     let service: { start(): Promise<void>; stop(): Promise<void> } | undefined;
+    let barbCommand: BarbCommandDefinition | undefined;
+    let storeCreationCount = 0;
     let cli:
       | {
           registrar: (context: { program: FakeCommand }) => void | Promise<void>;
@@ -167,7 +177,7 @@ describe("plugin entry and startup wiring", () => {
     const stdout: string[] = [];
     const plugin = createBarbCompanionPlugin({
       createStore: (options) =>
-        createStore({ ...options, stateDir }),
+        (storeCreationCount += 1, createStore({ ...options, stateDir })),
       createRelayClient: (options) =>
         createRelayClient({ ...options, fetch: fetcher }),
       cliIo: { write: (text) => stdout.push(text) },
@@ -215,6 +225,9 @@ describe("plugin entry and startup wiring", () => {
       ) => {
         cli = { registrar, options };
       }),
+      registerCommand: vi.fn((definition: BarbCommandDefinition) => {
+        barbCommand = definition;
+      }),
       on: vi.fn((
         name: string,
         handler: (event: unknown, context: unknown) => Promise<void>,
@@ -233,6 +246,21 @@ describe("plugin entry and startup wiring", () => {
     expect(service).toBeDefined();
     expect(hooks.has("agent_end")).toBe(true);
     expect(cli).toBeDefined();
+    expect(api.registerCommand).toHaveBeenCalledOnce();
+    expect(barbCommand).toMatchObject({
+      name: "barb",
+      acceptsArgs: true,
+      requireAuth: true,
+    });
+    expect(barbCommand?.description.trim().length).toBeGreaterThan(0);
+    const readStatus = () => barbCommand!.handler({
+      args: "status",
+      isAuthorizedSender: true,
+      gatewayClientScopes: ["operator.read"],
+    });
+    expect((await readStatus()).text).toBe("Barb Companion is unavailable.");
+    expect(storeCreationCount).toBe(0);
+
     await service!.start();
     expect(clients[0]?.started).toBe(true);
 
@@ -244,6 +272,9 @@ describe("plugin entry and startup wiring", () => {
       clientRegistrationId: "client-registration-01",
     });
     expect(registration?.ok).toBe(true);
+    expect((await readStatus()).text).toBe(
+      "Mode: rich\nRegistered devices: 1\nRelay reachable: true\nApprovals watcher: connecting",
+    );
 
     await hooks.get("agent_end")!(
       {
@@ -314,5 +345,8 @@ describe("plugin entry and startup wiring", () => {
 
     await service!.stop();
     expect(clients[0]?.stopped).toBe(1);
+    const creationsAfterStop = storeCreationCount;
+    expect((await readStatus()).text).toBe("Barb Companion is unavailable.");
+    expect(storeCreationCount).toBe(creationsAfterStop);
   });
 });

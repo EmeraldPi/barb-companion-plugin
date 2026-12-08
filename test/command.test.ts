@@ -97,7 +97,7 @@ describe("handleBarbCommand", () => {
         isAuthorizedSender: true,
         gatewayClientScopes: ["operator.read"],
       },
-      { getStore: () => store },
+      { getStore: () => store, getStatus: async () => undefined },
     );
 
     expect(JSON.parse(reply.text)).toEqual([
@@ -126,7 +126,7 @@ describe("handleBarbCommand", () => {
         isAuthorizedSender: true,
         gatewayClientScopes: ["operator.read"],
       },
-      { getStore: () => store },
+      { getStore: () => store, getStatus: async () => undefined },
     );
 
     expect(reply.text).toBe("[]");
@@ -151,7 +151,7 @@ describe("handleBarbCommand", () => {
           isAuthorizedSender,
           gatewayClientScopes,
         },
-        { getStore },
+        { getStore, getStatus: async () => undefined },
       );
 
       expect(reply.text).toBe("Permission denied.");
@@ -176,7 +176,7 @@ describe("handleBarbCommand", () => {
           isAuthorizedSender: true,
           gatewayClientScopes: ["operator.admin"],
         },
-        { getStore },
+        { getStore, getStatus: async () => undefined },
       );
 
       expect(reply.text).toBe(expected);
@@ -197,7 +197,7 @@ describe("handleBarbCommand", () => {
         isAuthorizedSender: true,
         gatewayClientScopes: ["operator.admin"],
       },
-      { getStore },
+      { getStore, getStatus: async () => undefined },
     );
 
     expect(reply.text).toBe(
@@ -208,18 +208,79 @@ describe("handleBarbCommand", () => {
   });
 
   it("returns unavailable for a pending status action", async () => {
-    const getStore = vi.fn(() => undefined);
+    const getStatus = vi.fn(async () => undefined);
     const reply = await handleBarbCommand(
       {
         args: "status",
         isAuthorizedSender: true,
         gatewayClientScopes: ["operator.read"],
       },
-      { getStore },
+      { getStore: () => undefined, getStatus },
     );
 
     expect(reply.text).toBe("Barb Companion is unavailable.");
-    expect(getStore).not.toHaveBeenCalled();
+    expect(getStatus).toHaveBeenCalledOnce();
+  });
+
+  it("requires read scope before looking up status", async () => {
+    const getStatus = vi.fn(async () => ({
+      mode: "rich" as const,
+      deviceCount: 1,
+      relayReachable: true,
+      watcher: "live" as const,
+    }));
+    const reply = await handleBarbCommand(
+      {
+        args: "status",
+        isAuthorizedSender: true,
+        gatewayClientScopes: [],
+      },
+      { getStore: () => undefined, getStatus },
+    );
+
+    expect(reply.text).toBe("Permission denied.");
+    expect(getStatus).not.toHaveBeenCalled();
+  });
+
+  it("formats the four status fields for a read-scoped sender", async () => {
+    const getStatus = vi.fn(async () => ({
+      mode: "private" as const,
+      deviceCount: 2,
+      relayReachable: false,
+      watcher: "connecting" as const,
+    }));
+    const reply = await handleBarbCommand(
+      {
+        args: "status",
+        isAuthorizedSender: true,
+        gatewayClientScopes: ["operator.read"],
+      },
+      { getStore: () => undefined, getStatus },
+    );
+
+    expect(reply.text).toBe(
+      "Mode: private\nRegistered devices: 2\nRelay reachable: false\nApprovals watcher: connecting",
+    );
+    expect(getStatus).toHaveBeenCalledOnce();
+  });
+
+  it("returns fixed unavailable when status lookup rejects with a credential", async () => {
+    const secretCredential = "relay-secret-canary";
+    const getStatus = vi.fn(async () => {
+      throw new Error(`health failed with ${secretCredential}`);
+    });
+    const reply = await handleBarbCommand(
+      {
+        args: "status",
+        isAuthorizedSender: true,
+        gatewayClientScopes: ["operator.read"],
+      },
+      { getStore: () => undefined, getStatus },
+    );
+
+    expect(reply.text).toBe("Barb Companion is unavailable.");
+    expect(reply.text).not.toContain(secretCredential);
+    expect(getStatus).toHaveBeenCalledOnce();
   });
 
   it("returns unavailable when the store is missing", async () => {
@@ -230,16 +291,17 @@ describe("handleBarbCommand", () => {
         isAuthorizedSender: true,
         gatewayClientScopes: ["operator.read"],
       },
-      { getStore },
+      { getStore, getStatus: async () => undefined },
     );
 
     expect(reply.text).toBe("Barb Companion is unavailable.");
   });
 
   it("returns unavailable when a store operation throws", async () => {
+    const secretCredential = "relay-secret-canary";
     const getStore = vi.fn(() => ({
       listDevices: vi.fn(async () => {
-        throw new Error("store-error-canary");
+        throw new Error(`store failed with ${secretCredential}`);
       }),
       removeDevice: vi.fn(async () => false),
     }));
@@ -249,9 +311,10 @@ describe("handleBarbCommand", () => {
         isAuthorizedSender: true,
         gatewayClientScopes: ["operator.read"],
       },
-      { getStore },
+      { getStore, getStatus: async () => undefined },
     );
 
     expect(reply.text).toBe("Barb Companion is unavailable.");
+    expect(reply.text).not.toContain(secretCredential);
   });
 });

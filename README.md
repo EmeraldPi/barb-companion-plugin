@@ -72,6 +72,21 @@ Replace `DEVICE_ID` with the id shown by `devices list`. Removal deletes the
 gateway's local record; it does not revoke the APNs token or a send key already
 held elsewhere. See [PRIVACY.md](./PRIVACY.md) for the limits of removal.
 
+The authenticated `/barb` chat command is also available and can be discovered
+by gateway clients through `commands.list`:
+
+```text
+/barb devices list
+/barb devices remove DEVICE_ID
+/barb status
+```
+
+Listing and status require `operator.read`, `operator.write`, or
+`operator.admin`; removal requires `operator.admin`. A removal for an unknown
+ID reports that no Barb Companion device was found. Removal deletes Barb's
+registration and saved preferences only; it does not remove the device's
+gateway pairing.
+
 ## Troubleshooting
 
 - **Plugin absent or disabled:** check `openclaw plugins list`, approve the

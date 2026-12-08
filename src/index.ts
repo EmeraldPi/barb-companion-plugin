@@ -1,5 +1,6 @@
 import { parseConfig, type ParsedConfig } from "./config.js";
 import { registerBarbCompanionCli, type BarbCliIo } from "./cli.js";
+import { handleBarbCommand, type BarbContext } from "./command.js";
 import { createDispatcher } from "./dispatch.js";
 import { createLedger, type PushLedger } from "./ledger.js";
 import { createRelayClient, type RelayClient, type RelayClientOptions } from "./relay-client.js";
@@ -51,6 +52,13 @@ interface PluginApi {
       void | Promise<void>,
     options?: { commands?: string[] },
   ): void;
+  registerCommand(command: {
+    name: string;
+    description: string;
+    acceptsArgs: boolean;
+    requireAuth: boolean;
+    handler: (ctx: BarbContext) => Promise<{ text: string }>;
+  }): void;
   on(
     hookName: "agent_end",
     handler: (event: unknown, context: unknown) => void | Promise<void>,
@@ -166,19 +174,20 @@ export function createBarbCompanionPlugin(
           warn: (message) => safeLog(api.logger, "warn", message),
         },
       });
+      const getHealthStatus = () => config.relayUrlValid
+        ? healthProbe()
+        : Promise.resolve({
+          reachable: false,
+          contractOk: false,
+          lastError: config.reason ?? "invalid relay URL",
+        });
 
       registerRpcMethods(api as RpcApi, {
         getRuntime: () => runtime,
         getConfig: () => config,
         getConversationAccess: () =>
           dependencies.getConversationAccess?.(api) ?? conversationAccess(api),
-        getHealthStatus: () => config.relayUrlValid
-          ? healthProbe()
-          : Promise.resolve({
-            reachable: false,
-            contractOk: false,
-            lastError: config.reason ?? "invalid relay URL",
-          }),
+        getHealthStatus,
         getRelayLastError: () => runtime?.relayLastError ?? relayLastError,
         logger: {
           error: (message) => safeLog(api.logger, "error", message),
@@ -312,6 +321,31 @@ export function createBarbCompanionPlugin(
             : { io: dependencies.cliIo }),
         });
       }, { commands: ["barb-companion"] });
+
+      api.registerCommand({
+        name: "barb",
+        description: "List or remove Barb Companion devices and check status.",
+        acceptsArgs: true,
+        requireAuth: true,
+        handler: (ctx) =>
+          handleBarbCommand(ctx, {
+            getStore: () => runtime?.store,
+            getStatus: async () => {
+              const active = runtime;
+              if (active === undefined) return undefined;
+              const [devices, health] = await Promise.all([
+                active.store.listDevices(),
+                getHealthStatus(),
+              ]);
+              return {
+                mode: config.mode,
+                deviceCount: devices.length,
+                relayReachable: health.reachable,
+                watcher: active.watcher.status().approvals,
+              };
+            },
+          }),
+      });
     },
   };
 }

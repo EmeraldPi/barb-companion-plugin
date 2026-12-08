@@ -1,6 +1,8 @@
 import { safeDevice } from "./cli.js";
 import { tokenSha256 } from "./rpc.js";
 import type { DeviceStore } from "./store.js";
+import type { ParsedConfig } from "./config.js";
+import type { WatcherStatus } from "./types.js";
 
 const BARB_USAGE =
   "Usage: /barb devices list | /barb devices remove DEVICE_ID | /barb status";
@@ -19,6 +21,12 @@ export interface BarbContext {
 
 export interface BarbCommandDeps {
   getStore(): Pick<DeviceStore, "listDevices" | "removeDevice"> | undefined;
+  getStatus(): Promise<{
+    mode: ParsedConfig["mode"];
+    deviceCount: number;
+    relayReachable: boolean;
+    watcher: WatcherStatus["approvals"];
+  } | undefined>;
 }
 
 export async function handleBarbCommand(
@@ -28,7 +36,6 @@ export async function handleBarbCommand(
   const action = parseBarbArgs(ctx.args);
   if (action.kind === "usage") return { text: BARB_USAGE };
   if (!ctx.isAuthorizedSender) return { text: BARB_PERMISSION_DENIED };
-  if (action.kind === "status") return { text: BARB_UNAVAILABLE };
 
   const scopes = ctx.gatewayClientScopes ?? [];
   const hasAdminScope = scopes.includes("operator.admin");
@@ -43,6 +50,18 @@ export async function handleBarbCommand(
   }
 
   try {
+    if (action.kind === "status") {
+      const status = await deps.getStatus();
+      if (status === undefined) return { text: BARB_UNAVAILABLE };
+      return {
+        text:
+          `Mode: ${status.mode}\n` +
+          `Registered devices: ${status.deviceCount}\n` +
+          `Relay reachable: ${status.relayReachable}\n` +
+          `Approvals watcher: ${status.watcher}`,
+      };
+    }
+
     const store = deps.getStore();
     if (store === undefined) return { text: BARB_UNAVAILABLE };
 
