@@ -133,6 +133,10 @@ function isIsoDate(value: unknown): value is string {
     Number.isFinite(Date.parse(value));
 }
 
+export function tokenSha256(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
 function deviceStatus(record: DeviceRecord): BarbStatus["device"] {
   const target = record.targets.alert;
   return {
@@ -140,7 +144,7 @@ function deviceStatus(record: DeviceRecord): BarbStatus["device"] {
     clientRegistrationId: record.clientRegistrationId,
     environment: target.environment,
     topic: target.topic,
-    tokenSha256: createHash("sha256").update(target.token).digest("hex"),
+    tokenSha256: tokenSha256(target.token),
     registeredAt: record.registeredAt,
     ...(target.invalidReason === undefined
       ? {}

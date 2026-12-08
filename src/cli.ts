@@ -18,7 +18,7 @@ export interface BarbCliOptions {
   io?: BarbCliIo;
 }
 
-function safeDevice(record: DeviceRecord) {
+export function safeDevice(record: DeviceRecord) {
   const target = record.targets.alert;
   return {
     deviceId: record.deviceId,
