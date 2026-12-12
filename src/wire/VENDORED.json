@@ -1,6 +1,6 @@
 {
-  "tag": "relay-v1.0.0",
-  "commit": "8de485c42c2b50b7fe4a7f66350274f51058f09d",
+  "tag": "relay-v1.0.1",
+  "commit": "a21dcdd221a06859b78253048532a979eb7a35f5",
   "files": {
     "wire/fixtures/v1/requests/activity-update-ok.json": "39ffabeb421468da5d1248ae14008475e712b588831a33b2577cd1f65f6208fd",
     "wire/fixtures/v1/requests/health-configured.json": "9347e89da763feeebe869009b751bb1353a4d595ab04023c9e55adb038707132",

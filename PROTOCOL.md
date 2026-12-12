@@ -2,8 +2,8 @@
 
 This document describes the plugin ↔ Barb payload contract. The relay ↔
 plugin contract is vendored unchanged from
-`relay-v1.0.0-rc.1` (commit
-`8de485c42c2b50b7fe4a7f66350274f51058f09d`). The exact source files are
+`relay-v1.0.1` (commit
+`a21dcdd221a06859b78253048532a979eb7a35f5`). The exact source files are
 listed with SHA-256 hashes in `src/wire/VENDORED.json`.
 
 Run `npm run check:wire` to compare the vendored files with that local relay
@@ -131,8 +131,9 @@ access. `push.mode` defaults to `rich`; `private` sends generic alert text.
 The gateway-wide `push.events.replies`, `approvals`, `pairing`, `questions`, and
 `liveActivity` switches default to `true`.
 
-Until the hosted relay URL is selected, the manifest and config parser use
-`<HOSTED_RELAY_URL>`. Configure an HTTPS staging URL explicitly for testing.
+The manifest and config parser default to the hosted production relay at
+`https://push.getbarb.app`. Configure an explicit HTTPS relay URL for staging
+or self-hosted testing.
 HTTP is accepted only for loopback relay development. Invalid relay URLs are
 disabled, and an unknown content mode is `invalid`; it must never fall back
 to rich content. When reporting relay configuration, use the parser's

@@ -60,8 +60,8 @@ export function publishGuardErrors(inputs: PublishInputs): string[] {
       `tag ${inputs.pluginTag || "<missing>"} does not match package version ${inputs.packageVersion || "<missing>"}`,
     );
   }
-  if (inputs.vendorTag !== "relay-v1.0.0") {
-    errors.push("vendor tag must be relay-v1.0.0");
+  if (inputs.vendorTag !== "relay-v1.0.1") {
+    errors.push("vendor tag must be relay-v1.0.1");
   }
   if (inputs.sourceUrl !== inputs.manifestUrl) {
     errors.push("hosted relay URLs do not match");
