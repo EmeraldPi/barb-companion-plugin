@@ -195,12 +195,12 @@ describe("parseConfig", () => {
     expect(manifest.uiHints["push.relaySecret"].sensitive).toBe(true);
   });
 
-  it("keeps the incomplete package private until a release task", () => {
+  it("does not mark the release package private", () => {
     const packagePath = fileURLToPath(new URL("../package.json", import.meta.url));
     const packageJson = JSON.parse(readFileSync(packagePath, "utf8")) as {
       private?: boolean;
     };
 
-    expect(packageJson.private).toBe(true);
+    expect(packageJson.private).toBeUndefined();
   });
 });
