@@ -19,6 +19,7 @@ const originalGitHubRefName = process.env.GITHUB_REF_NAME;
 function writeFixture(
   options: {
     version?: string;
+    manifestVersion?: string;
     pluginTag?: string;
     relayTag?: string;
     sourceUrl?: string;
@@ -29,6 +30,7 @@ function writeFixture(
   const sourceUrl = options.sourceUrl ?? "https://push.example.com";
   const manifestUrl = options.manifestUrl ?? sourceUrl;
   const version = options.version ?? "0.1.0";
+  const manifestVersion = options.manifestVersion ?? version;
   const pluginTag = options.pluginTag ?? `plugin-v${version}`;
   const relayTag = options.relayTag ?? "relay-v1.0.1";
 
@@ -48,6 +50,7 @@ function writeFixture(
   writeFileSync(
     join(fixtureRoot, "openclaw.plugin.json"),
     JSON.stringify({
+      version: manifestVersion,
       configSchema: {
         properties: {
           push: {
@@ -132,5 +135,14 @@ describe("npm publish guard", () => {
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("does not match package version 0.1.0");
+  });
+
+  it("rejects a plugin manifest version that does not match the package", () => {
+    const result = runGuard(writeFixture({ manifestVersion: "0.1.1" }));
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "plugin manifest version 0.1.1 does not match package version 0.1.0",
+    );
   });
 });

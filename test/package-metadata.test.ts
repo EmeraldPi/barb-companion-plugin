@@ -7,10 +7,17 @@ type PeerMetadata = {
   main?: string;
   peerDependencies?: Record<string, string>;
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+  devDependencies?: Record<string, string>;
 };
 
 const packagePath = fileURLToPath(new URL("../package.json", import.meta.url));
 const lockPath = fileURLToPath(new URL("../package-lock.json", import.meta.url));
+const clawhubPackagePath = fileURLToPath(
+  new URL("../scripts/clawhub/package.json", import.meta.url),
+);
+const clawhubLockPath = fileURLToPath(
+  new URL("../scripts/clawhub/package-lock.json", import.meta.url),
+);
 const pluginManifestPath = fileURLToPath(
   new URL("../openclaw.plugin.json", import.meta.url),
 );
@@ -22,11 +29,18 @@ const packageJson = JSON.parse(readFileSync(packagePath, "utf8")) as PeerMetadat
   };
   files?: string[];
   scripts?: Record<string, string>;
+  devDependencies?: Record<string, string>;
   repository?: { type?: string; url?: string };
 };
 const packageLock = JSON.parse(readFileSync(lockPath, "utf8")) as {
   version?: string;
   packages: Record<string, PeerMetadata>;
+};
+const clawhubPackage = JSON.parse(
+  readFileSync(clawhubPackagePath, "utf8"),
+) as { private?: boolean; dependencies?: Record<string, string> };
+const clawhubLock = JSON.parse(readFileSync(clawhubLockPath, "utf8")) as {
+  packages: Record<string, { version?: string; dependencies?: Record<string, string> }>;
 };
 const pluginManifest = JSON.parse(
   readFileSync(pluginManifestPath, "utf8"),
@@ -42,6 +56,15 @@ describe("ClawHub package metadata", () => {
     expect(packageLock.version).toBe(packageJson.version);
     expect(packageLock.packages[""]?.version).toBe(packageJson.version);
     expect(pluginManifest.version).toBe(packageJson.version);
+  });
+
+  it("pins the ClawHub CLI and its dependency tree in the lockfile", () => {
+    expect(packageJson.devDependencies?.clawhub).toBeUndefined();
+    expect(packageLock.packages["node_modules/clawhub"]).toBeUndefined();
+    expect(clawhubPackage.private).toBe(true);
+    expect(clawhubPackage.dependencies?.clawhub).toBe("0.28.0");
+    expect(clawhubLock.packages[""]?.dependencies?.clawhub).toBe("0.28.0");
+    expect(clawhubLock.packages["node_modules/clawhub"]?.version).toBe("0.28.0");
   });
 });
 

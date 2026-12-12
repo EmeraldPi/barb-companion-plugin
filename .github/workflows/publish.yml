@@ -62,33 +62,108 @@ jobs:
         id: pack
         shell: bash
         run: |
-          npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/npm-pack.json"
+          mkdir -p "$RUNNER_TEMP/local-pack"
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP/local-pack" > "$RUNNER_TEMP/npm-pack.json"
           node --import tsx scripts/check-package-contents.ts < "$RUNNER_TEMP/npm-pack.json"
           filename="$(node -e '
             const pack = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            if (pack.length !== 1 || typeof pack[0].filename !== "string") {
+            if (pack.length !== 1 || typeof pack[0].filename !== "string" || typeof pack[0].integrity !== "string") {
               throw new Error("npm pack did not report exactly one tarball filename");
             }
             process.stdout.write(pack[0].filename);
           ' "$RUNNER_TEMP/npm-pack.json")"
-          tarball="$RUNNER_TEMP/$filename"
+          tarball="$RUNNER_TEMP/local-pack/$filename"
           if [[ ! -f "$tarball" ]]; then
             echo "npm pack did not create the reported tarball: $tarball" >&2
             exit 1
           fi
           printf 'tarball=%s\n' "$tarball" >> "$GITHUB_OUTPUT"
-      - name: Publish npm tarball with trusted publishing and provenance
-        run: npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public
+      - name: Publish or reuse npm release tarball
+        id: npm_release
+        shell: bash
+        env:
+          PACK_TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          if [[ -z "${PACK_TARBALL:-}" || ! -f "$PACK_TARBALL" ]]; then
+            echo "Verified local npm tarball is unavailable." >&2
+            exit 1
+          fi
+          package="$(node -e 'process.stdout.write(require("./package.json").name)')"
+          version="$(node -e 'process.stdout.write(require("./package.json").version)')"
+          view_output="$RUNNER_TEMP/npm-view-version.txt"
+          view_error="$RUNNER_TEMP/npm-view-error.txt"
+          if npm view "$package@$version" version > "$view_output" 2> "$view_error"; then
+            published_version="$(< "$view_output")"
+            if [[ "$published_version" != "$version" ]]; then
+              echo "Registry returned version $published_version for $package@$version." >&2
+              exit 1
+            fi
+            registry_pack_dir="$RUNNER_TEMP/npm-registry-pack"
+            mkdir -p "$registry_pack_dir"
+            npm pack "$package@$version" --ignore-scripts --json --pack-destination "$registry_pack_dir" > "$RUNNER_TEMP/npm-registry-pack.json"
+            node --import tsx scripts/check-package-contents.ts < "$RUNNER_TEMP/npm-registry-pack.json"
+            filename="$(node -e '
+              const pack = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+              if (pack.length !== 1 || typeof pack[0].filename !== "string" || typeof pack[0].integrity !== "string") {
+                throw new Error("npm pack did not report one registry tarball with integrity");
+              }
+              process.stdout.write(pack[0].filename);
+            ' "$RUNNER_TEMP/npm-registry-pack.json")"
+            tarball="$registry_pack_dir/$filename"
+            if [[ ! -f "$tarball" ]]; then
+              echo "npm pack did not create the reported registry tarball: $tarball" >&2
+              exit 1
+            fi
+            registry_integrity="$(npm view "$package@$version" dist.integrity)"
+            downloaded_integrity="$(node -e 'const [pack] = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(pack.integrity)' "$RUNNER_TEMP/npm-registry-pack.json")"
+            if [[ -z "$registry_integrity" || "$downloaded_integrity" != "$registry_integrity" ]]; then
+              echo "Downloaded npm tarball integrity does not match the registry metadata." >&2
+              exit 1
+            fi
+            echo "::notice::npm version already exists; reusing its verified tarball for a safe ClawHub retry."
+          else
+            view_status=$?
+            if ! grep -q "E404" "$view_error"; then
+              cat "$view_error" >&2
+              exit "$view_status"
+            fi
+            npm publish "$PACK_TARBALL" --provenance --access public
+            tarball="$PACK_TARBALL"
+          fi
+          printf 'tarball=%s\n' "$tarball" >> "$GITHUB_OUTPUT"
+      - name: Install pinned ClawHub CLI without lifecycle scripts
+        run: npm ci --prefix scripts/clawhub --ignore-scripts
       - name: Publish the same ClawPack to ClawHub
         shell: bash
         env:
           CLAWHUB_TOKEN: ${{ secrets.CLAWHUB_TOKEN }}
-          NPM_TARBALL: ${{ steps.pack.outputs.tarball }}
+          NPM_TARBALL: ${{ steps.npm_release.outputs.tarball }}
+          SOURCE_REPO: ${{ github.repository }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref_name }}
         run: |
           if [[ -z "${CLAWHUB_TOKEN:-}" ]]; then
             echo "::warning::CLAWHUB_TOKEN is empty; skipping ClawHub publish."
             exit 0
           fi
-          clawhub_cli="$RUNNER_TEMP/clawhub-cli"
-          npm install --prefix "$clawhub_cli" --no-save "clawhub@0.28.0"
-          "$clawhub_cli/node_modules/.bin/clawhub" package publish "$NPM_TARBALL" --family code-plugin --wait --json
+          if [[ -z "${NPM_TARBALL:-}" || ! -f "$NPM_TARBALL" ]]; then
+            echo "Verified npm tarball for ClawHub publish is unavailable." >&2
+            exit 1
+          fi
+          # ClawHub CLI 0.28.0 reads auth from its config, not CLAWHUB_TOKEN.
+          # Keep the secret out of argv and stdout; the runner temp file is removed on exit.
+          export CLAWHUB_CONFIG_PATH="$RUNNER_TEMP/clawhub-config.json"
+          trap 'rm -f "$CLAWHUB_CONFIG_PATH"' EXIT
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const token = process.env.CLAWHUB_TOKEN;
+            if (!token) throw new Error("CLAWHUB_TOKEN is empty");
+            writeFileSync(
+              process.env.CLAWHUB_CONFIG_PATH,
+              `${JSON.stringify({ registry: "https://clawhub.ai", token })}\n`,
+              { encoding: "utf8", mode: 0o600 },
+            );
+          '
+          chmod 600 "$CLAWHUB_CONFIG_PATH"
+          # A ClawPack .tgz has no .git metadata, so pass the tag provenance explicitly.
+          ./scripts/clawhub/node_modules/.bin/clawhub package publish "$NPM_TARBALL" --family code-plugin --source-repo "$SOURCE_REPO" --source-commit "$SOURCE_COMMIT" --source-ref "$SOURCE_REF" --wait --json

@@ -5,6 +5,7 @@ type JsonRecord = Record<string, unknown>;
 
 interface PublishInputs {
   packageVersion: string;
+  manifestVersion: string;
   pluginTag: string;
   vendorTag: string;
   sourceUrl: string;
@@ -55,6 +56,13 @@ export function publishGuardErrors(inputs: PublishInputs): string[] {
   if (!inputs.packageVersion) {
     errors.push("package version is missing");
   }
+  if (!inputs.manifestVersion) {
+    errors.push("plugin manifest version is missing");
+  } else if (inputs.manifestVersion !== inputs.packageVersion) {
+    errors.push(
+      `plugin manifest version ${inputs.manifestVersion} does not match package version ${inputs.packageVersion || "<missing>"}`,
+    );
+  }
   if (inputs.pluginTag !== `plugin-v${inputs.packageVersion}`) {
     errors.push(
       `tag ${inputs.pluginTag || "<missing>"} does not match package version ${inputs.packageVersion || "<missing>"}`,
@@ -96,6 +104,9 @@ function loadInputs(root: string, pluginTag: string): PublishInputs {
   return {
     packageVersion: isRecord(packageJson) && typeof packageJson.version === "string"
       ? packageJson.version
+      : "",
+    manifestVersion: isRecord(pluginManifest) && typeof pluginManifest.version === "string"
+      ? pluginManifest.version
       : "",
     pluginTag,
     vendorTag: vendorTagFromManifest(vendorManifest),

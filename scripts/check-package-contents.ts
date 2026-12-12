@@ -14,7 +14,11 @@ function entryPath(value: unknown): string | undefined {
 }
 
 function declaredEntryFiles(packageManifest: unknown): Set<string> {
-  const entries = new Set(["dist/index.js"]);
+  const entries = new Set([
+    "package.json",
+    "openclaw.plugin.json",
+    "dist/index.js",
+  ]);
   if (!isRecord(packageManifest)) return entries;
 
   const main = entryPath(packageManifest.main);
@@ -35,26 +39,55 @@ function checkPackageContents(
   packOutput: unknown,
   packageManifest: unknown,
 ): string[] {
-  if (
-    !Array.isArray(packOutput) ||
-    packOutput.length !== 1 ||
-    !isRecord(packOutput[0]) ||
-    !Array.isArray(packOutput[0].files)
-  ) {
+  const pack =
+    Array.isArray(packOutput) && packOutput.length === 1
+      ? packOutput[0]
+      : undefined;
+  if (!isRecord(pack) || !Array.isArray(pack.files)) {
     return [
       "npm pack --json must describe exactly one package with a files list",
     ];
   }
 
-  const files = new Set(
-    packOutput[0].files.flatMap((file) =>
-      isRecord(file) && typeof file.path === "string" ? [file.path] : [],
-    ),
-  );
+  const errors: string[] = [];
+  if (isRecord(packageManifest)) {
+    if (typeof packageManifest.name === "string" && pack.name !== packageManifest.name) {
+      errors.push(
+        `Tarball name ${String(pack.name ?? "<missing>")} does not match package.json name ${packageManifest.name}`,
+      );
+    }
+    if (
+      typeof packageManifest.version === "string" &&
+      pack.version !== packageManifest.version
+    ) {
+      errors.push(
+        `Tarball version ${String(pack.version ?? "<missing>")} does not match package.json version ${packageManifest.version}`,
+      );
+    }
+  }
 
-  return [...declaredEntryFiles(packageManifest)]
-    .filter((entry) => !files.has(entry))
-    .map((entry) => `Tarball is missing required entry file: ${entry}`);
+  const fileSizes = new Map<string, unknown>();
+  for (const file of pack.files) {
+    if (isRecord(file) && typeof file.path === "string") {
+      fileSizes.set(file.path, file.size);
+    }
+  }
+
+  for (const entry of declaredEntryFiles(packageManifest)) {
+    if (!fileSizes.has(entry)) {
+      errors.push(`Tarball is missing required entry file: ${entry}`);
+    }
+  }
+
+  const runtimeEntrySize = fileSizes.get("dist/index.js");
+  if (
+    fileSizes.has("dist/index.js") &&
+    (typeof runtimeEntrySize !== "number" || runtimeEntrySize <= 0)
+  ) {
+    errors.push("Tarball runtime entry file is empty: dist/index.js");
+  }
+
+  return errors;
 }
 
 function run(): void {
