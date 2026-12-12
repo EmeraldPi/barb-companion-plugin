@@ -227,7 +227,11 @@ describe("handleBarbCommand", () => {
       mode: "rich" as const,
       deviceCount: 1,
       relayReachable: true,
-      watcher: "live" as const,
+      watcher: {
+        approvals: "live" as const,
+        pairing: "subscribed" as const,
+        pairingRevocationCheck: true,
+      },
     }));
     const reply = await handleBarbCommand(
       {
@@ -242,12 +246,16 @@ describe("handleBarbCommand", () => {
     expect(getStatus).not.toHaveBeenCalled();
   });
 
-  it("formats the four status fields for a read-scoped sender", async () => {
+  it("formats both watcher states for a read-scoped sender", async () => {
     const getStatus = vi.fn(async () => ({
       mode: "private" as const,
       deviceCount: 2,
       relayReachable: false,
-      watcher: "connecting" as const,
+      watcher: {
+        approvals: "connecting" as const,
+        pairing: "subscribed" as const,
+        pairingRevocationCheck: true,
+      },
     }));
     const reply = await handleBarbCommand(
       {
@@ -259,7 +267,8 @@ describe("handleBarbCommand", () => {
     );
 
     expect(reply.text).toBe(
-      "Mode: private\nRegistered devices: 2\nRelay reachable: false\nApprovals watcher: connecting",
+      "Mode: private\nRegistered devices: 2\nRelay reachable: false\n" +
+        "Approvals watcher: connecting\nPairing watcher: subscribed",
     );
     expect(getStatus).toHaveBeenCalledOnce();
   });

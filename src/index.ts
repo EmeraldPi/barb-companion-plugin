@@ -63,7 +63,7 @@ interface PluginApi {
     hookName: "agent_end",
     handler: (event: unknown, context: unknown) => void | Promise<void>,
   ): void;
-  createCombinedClient?: WatcherApi["createCombinedClient"];
+  createPairingClient?: WatcherApi["createPairingClient"];
   createApprovalsClient?: WatcherApi["createApprovalsClient"];
 }
 
@@ -341,7 +341,7 @@ export function createBarbCompanionPlugin(
                 mode: config.mode,
                 deviceCount: devices.length,
                 relayReachable: health.reachable,
-                watcher: active.watcher.status().approvals,
+                watcher: active.watcher.status(),
               };
             },
           }),
