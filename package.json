@@ -29,7 +29,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test": "vitest run",
+    "test": "vitest run --dir test",
     "lint": "eslint src test scripts eslint.config.js index.ts",
     "typecheck": "tsc --noEmit",
     "check:wire": "tsx scripts/check-wire.ts",
