@@ -102,6 +102,12 @@ registrations must be reconciled against a successful complete
 on connect and periodically; failed or partial reads never revoke records.
 Never include pairing public keys, scopes, or remote IP in a notification.
 
+OpenClaw 2026.12.4 emits live `question.requested` records to clients with
+`operator.questions`, subject to its session-recipient filter. The plugin uses
+a dedicated questions connection, accepts only pending and unexpired records,
+and does not list or replay them on reconnect; the Barb app fetches pending
+questions when its gateway connection starts.
+
 **Live owner-gateway observation:** not performed; no authorized owner gateway
 endpoint/session was available. Observed gateway version and sanitized live
 field names: none. The owner's actual hook values, granted watcher scope/cap,
@@ -122,7 +128,7 @@ plugin.
 
 The plugin manifest declares startup activation and read-only conversation
 access. `push.mode` defaults to `rich`; `private` sends generic alert text.
-The gateway-wide `push.events.replies`, `approvals`, `pairing`, and
+The gateway-wide `push.events.replies`, `approvals`, `pairing`, `questions`, and
 `liveActivity` switches default to `true`.
 
 Until the hosted relay URL is selected, the manifest and config parser use
@@ -201,12 +207,14 @@ type BarbStatus = {
     replies: boolean;
     approvals: boolean;
     pairing: boolean;
+    questions: boolean;
     liveActivity: boolean;
   };
   conversationAccess: boolean;
   watcher: {
     approvals: "live" | "connecting" | "unavailable";
     pairing: "live" | "subscribed" | "unavailable";
+    questions: "live" | "connecting" | "unavailable";
     pairingRevocationCheck: boolean;
     reason?: string;
   };
@@ -249,6 +257,7 @@ type NotifPrefs = {
     replies: boolean;
     approvals: boolean;
     pairing: boolean;
+    questions: boolean;
     liveActivity: boolean;
   }; // all true by default
   includeBackground: boolean; // default false
@@ -261,13 +270,16 @@ and merges `sessions` one session key at a time. A session value of `null`
 deletes that mute. It does not replace unspecified event switches or session
 mutes. An expired `pausedUntil` is normalized to `paused: false` and
 `pausedUntil: null`; a session mute with a past `until` remains in the stored
-map but no longer suppresses notifications.
+map but no longer suppresses notifications. Older saved preferences that omit
+`events.questions` default it to `true`.
 
 Pairing alerts intentionally ignore a device's pause setting; this security
 exception ensures new-device approval requests are not hidden. Approval alerts
 intentionally ignore a session mute; a muted conversation does not hide a
 command approval. The event's gateway-wide and per-device event switches still
-apply.
+apply. Question alerts honor pause and the event switches, but ignore reply-only
+background and session-mute filters. A question is dispatched only while its
+gateway record is pending and unexpired.
 
 ### Push test
 
@@ -290,12 +302,18 @@ client registration ID of the registration that received it:
 | `reply` | `sessionKey`, `agentId` |
 | `approval` | `sessionKey?`, `approvalId` |
 | `pairing` | `requestId` |
+| `question` | `sessionKey`, `questionId` |
 | `test` | none |
 
 Unknown types and protocol versions are ignored by Barb. Rich reply text may
 contain an agent name, session label, and a reply preview; private mode uses
-generic text. Approval and pairing alerts never include command text,
-working directories, remote IP addresses, public keys, or scopes.
+generic text. Question alerts use fixed generic text in both modes and never
+include question text or answers. A question push carries the current
+registration ID plus session and question IDs so a tap can open that session;
+the app's pending-question fetch supplies the panel state after connection.
+Foreground suppression uses the existing same-registration and visible-session
+rule. Approval and pairing alerts never include command text, working
+directories, remote IP addresses, public keys, or scopes.
 
 ## OpenClaw evidence and deferred findings (§9)
 

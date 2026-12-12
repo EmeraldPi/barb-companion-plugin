@@ -223,6 +223,7 @@ function prefsPatch(value: unknown): NotifPrefsPatch | undefined {
       "replies",
       "approvals",
       "pairing",
+      "questions",
       "liveActivity",
     ]);
     if (events === undefined) return undefined;
@@ -418,6 +419,7 @@ export function registerRpcMethods(
         watcher = {
           approvals: "unavailable",
           pairing: "unavailable",
+          questions: "unavailable",
           pairingRevocationCheck: false,
         };
       }

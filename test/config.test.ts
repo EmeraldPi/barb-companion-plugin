@@ -17,6 +17,7 @@ describe("parseConfig", () => {
         replies: true,
         approvals: true,
         pairing: true,
+        questions: true,
         liveActivity: true,
       },
     });
@@ -37,6 +38,18 @@ describe("parseConfig", () => {
       "https://barb-push-relay-staging.example.workers.dev",
     );
     expect(config.enabled).toBe(true);
+  });
+
+  it("honors an explicit global questions switch", () => {
+    const config = parseConfig({
+      push: {
+        relayUrl: "https://relay.example.com",
+        events: { questions: false },
+      },
+    });
+
+    expect(config.enabled).toBe(true);
+    expect(config.events.questions).toBe(false);
   });
 
   it("accepts a mounted relay base path with query parameters but rejects fragments", () => {
@@ -107,6 +120,7 @@ describe("parseConfig", () => {
       replies: false,
       approvals: false,
       pairing: false,
+      questions: false,
       liveActivity: false,
     });
     expect(malformedPush.enabled).toBe(false);
@@ -115,6 +129,7 @@ describe("parseConfig", () => {
       replies: false,
       approvals: false,
       pairing: false,
+      questions: false,
       liveActivity: false,
     });
     expect(malformedEvents.enabled).toBe(false);
@@ -158,7 +173,10 @@ describe("parseConfig", () => {
       configSchema: {
         properties: {
           push: {
-            properties: { relayUrl: { default: string } };
+            properties: {
+              relayUrl: { default: string };
+              events: { properties: { questions: { default: boolean } } };
+            };
           };
         };
       };
@@ -172,6 +190,8 @@ describe("parseConfig", () => {
       .toBe("<HOSTED_RELAY_URL>");
     expect(manifest.configSchema.properties.push.properties.relayUrl.default)
       .toBe(HOSTED_RELAY_URL);
+    expect(manifest.configSchema.properties.push.properties.events.properties.questions.default)
+      .toBe(true);
     expect(manifest.uiHints["push.relaySecret"].sensitive).toBe(true);
   });
 

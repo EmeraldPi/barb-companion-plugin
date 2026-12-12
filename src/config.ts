@@ -6,6 +6,7 @@ export interface EventSwitches {
   replies: boolean;
   approvals: boolean;
   pairing: boolean;
+  questions: boolean;
   liveActivity: boolean;
 }
 
@@ -112,6 +113,7 @@ function eventSwitches(
         replies: false,
         approvals: false,
         pairing: false,
+        questions: false,
         liveActivity: false,
       },
       valid: false,
@@ -133,6 +135,7 @@ function eventSwitches(
       replies: read("replies"),
       approvals: read("approvals"),
       pairing: read("pairing"),
+      questions: read("questions"),
       liveActivity: read("liveActivity"),
     },
     valid,

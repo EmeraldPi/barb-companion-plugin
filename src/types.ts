@@ -123,6 +123,13 @@ export interface PairingPushEvent extends PushEventBase {
   silent: boolean;
 }
 
+export interface QuestionPushEvent extends PushEventBase {
+  type: "question";
+  questionId: string;
+  sessionKey: string;
+  expiresAtMs: number;
+}
+
 export interface TestPushEvent extends PushEventBase {
   type: "test";
 }
@@ -131,11 +138,13 @@ export type PushEvent =
   | ReplyPushEvent
   | ApprovalPushEvent
   | PairingPushEvent
+  | QuestionPushEvent
   | TestPushEvent;
 
 export interface WatcherStatus {
   approvals: "live" | "connecting" | "unavailable";
   pairing: "live" | "subscribed" | "unavailable";
+  questions: "live" | "connecting" | "unavailable";
   pairingRevocationCheck: boolean;
   reason?: string;
 }

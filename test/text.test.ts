@@ -68,6 +68,15 @@ const pairing: PushEvent = {
   silent: false,
 };
 
+const question: PushEvent = {
+  type: "question",
+  eventId: "question-event-1",
+  createdAtMs: Date.parse("2026-12-04T12:00:00.000Z"),
+  questionId: "question-record-1",
+  sessionKey: "agent:main:session-1",
+  expiresAtMs: Date.parse("2026-12-04T12:01:00.000Z"),
+};
+
 const testEvent: PushEvent = {
   type: "test",
   eventId: "test-1",
@@ -190,6 +199,70 @@ describe("notification text and send payloads", () => {
     expect(JSON.stringify(pairingRequest)).not.toMatch(
       /device-requesting-pairing|command|cwd|remoteIp|publicKey|scopes/,
     );
+  });
+
+  it("builds generic question alerts with only the approved routing fields", () => {
+    const rich = buildSend(snapshot("rid-current"), question, "rich");
+    const privateAlert = buildSend(snapshot("rid-current"), question, "private");
+    const sensitiveQuestion = Object.assign({}, question, {
+      prompt: "Which production command should run?",
+      answers: ["deploy", "delete"],
+    }) as PushEvent;
+    const richSensitive = buildSend(
+      snapshot("rid-current"),
+      sensitiveQuestion,
+      "rich",
+    );
+    const privateSensitive = buildSend(
+      snapshot("rid-current"),
+      sensitiveQuestion,
+      "private",
+    );
+    const routingData = {
+      v: 1,
+      type: "question",
+      rid: "rid-current",
+      sessionKey: "agent:main:session-1",
+      questionId: "question-record-1",
+    };
+
+    expect(rich.alert).toEqual({
+      title: "Question waiting",
+      body: "An agent needs your input",
+    });
+    expect(rich.data).toEqual(routingData);
+    expect(rich.threadId).toBe("agent:main:session-1");
+    expect(rich.collapseId).toBe("question-record-1");
+    expect(privateAlert.alert).toEqual({ title: "Barb", body: "Question waiting" });
+    expect(privateAlert.data).toEqual(routingData);
+    expect(privateAlert.threadId).toBe("agent:main:session-1");
+    expect(privateAlert.collapseId).toBe("question-record-1");
+    for (const request of [richSensitive, privateSensitive]) {
+      expect(JSON.stringify(request)).not.toContain("Which production command");
+      expect(JSON.stringify(request)).not.toContain("deploy");
+      expect(JSON.stringify(request)).not.toContain("delete");
+      expect(payloadBytes(request)).toBeLessThanOrEqual(4096);
+    }
+  });
+
+  it("preserves question routing data when payload fallback drops the thread id", () => {
+    const sessionKey = "s".repeat(2100);
+    const request = buildSend(
+      snapshot("rid-current"),
+      { ...question, sessionKey },
+      "rich",
+    );
+
+    expect(request.data).toEqual({
+      v: 1,
+      type: "question",
+      rid: "rid-current",
+      sessionKey,
+      questionId: "question-record-1",
+    });
+    expect(request.threadId).toBeUndefined();
+    expect(request.collapseId).toBe("question-record-1");
+    expect(payloadBytes(request)).toBeLessThanOrEqual(4096);
   });
 
   it("caps pairing device text and falls back to the platform for an empty name", async () => {

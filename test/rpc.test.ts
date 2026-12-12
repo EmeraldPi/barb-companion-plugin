@@ -32,6 +32,7 @@ const DEFAULT_CONFIG = parseConfig({
 const WATCHER_STATUS: WatcherStatus = {
   approvals: "live",
   pairing: "subscribed",
+  questions: "live",
   pairingRevocationCheck: true,
   reason: "pairing has not been observed yet",
 };
@@ -344,6 +345,7 @@ describe("Barb RPC surface", () => {
         replies: true,
         approvals: true,
         pairing: true,
+        questions: true,
         liveActivity: true,
       },
       conversationAccess: true,
@@ -362,6 +364,24 @@ describe("Barb RPC surface", () => {
     expect(JSON.stringify(response?.payload)).not.toContain("opaque-send-key");
   });
 
+  it("reports questions unavailable when the watcher status is malformed", async () => {
+    const testHarness = await harness();
+    testHarness.runtime.watcher.status = vi.fn(
+      () => undefined as unknown as WatcherStatus,
+    );
+
+    const response = await testHarness.invoke("barb.status");
+
+    expect(response?.payload).toMatchObject({
+      watcher: {
+        approvals: "unavailable",
+        pairing: "unavailable",
+        questions: "unavailable",
+        pairingRevocationCheck: false,
+      },
+    });
+  });
+
   it("returns preference defaults and merges event/session keys, deleting null sessions", async () => {
     const testHarness = await harness();
     const defaults = await testHarness.invoke("barb.prefs.get");
@@ -372,6 +392,7 @@ describe("Barb RPC surface", () => {
         replies: true,
         approvals: true,
         pairing: true,
+        questions: true,
         liveActivity: true,
       },
       includeBackground: false,
@@ -379,7 +400,7 @@ describe("Barb RPC surface", () => {
     });
 
     await testHarness.invoke("barb.prefs.patch", {
-      events: { replies: false },
+      events: { replies: false, questions: false },
       sessions: {
         "agent:main:first": { muted: true },
         "agent:main:second": { muted: true, until: "2026-12-08T00:00:00.000Z" },
@@ -397,6 +418,7 @@ describe("Barb RPC surface", () => {
         replies: false,
         approvals: false,
         pairing: true,
+        questions: false,
         liveActivity: true,
       },
       includeBackground: false,

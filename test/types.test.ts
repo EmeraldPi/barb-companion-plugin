@@ -52,6 +52,7 @@ const prefs: NotifPrefs = {
     replies: true,
     approvals: true,
     pairing: true,
+    questions: true,
     liveActivity: true,
   },
   includeBackground: false,
@@ -79,6 +80,7 @@ const status: BarbStatus = {
   watcher: {
     approvals: "connecting",
     pairing: "unavailable",
+    questions: "connecting",
     pairingRevocationCheck: false,
   },
   device: { state: "none" },
