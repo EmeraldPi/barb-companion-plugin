@@ -1,5 +1,5 @@
 {
-  "tag": "relay-v1.0.0-rc.1",
+  "tag": "relay-v1.0.0",
   "commit": "8de485c42c2b50b7fe4a7f66350274f51058f09d",
   "files": {
     "wire/fixtures/v1/requests/activity-update-ok.json": "39ffabeb421468da5d1248ae14008475e712b588831a33b2577cd1f65f6208fd",
