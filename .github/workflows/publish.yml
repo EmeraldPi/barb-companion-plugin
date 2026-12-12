@@ -39,6 +39,8 @@ jobs:
           package-manager-cache: false
       - name: Install from lockfile
         run: npm ci
+      - name: Build plugin runtime for publish job
+        run: npm run build
       - name: Verify npm trusted-publishing support
         shell: bash
         run: |
@@ -56,7 +58,37 @@ jobs:
           ' "$npm_version"
       - name: Check release prerequisites
         run: npm run check:publish
-      - name: Verify package contents
-        run: npm pack --dry-run
-      - name: Publish with npm trusted publishing and provenance
-        run: npm publish --provenance --access public
+      - name: Create and verify npm package tarball
+        id: pack
+        shell: bash
+        run: |
+          npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/npm-pack.json"
+          node --import tsx scripts/check-package-contents.ts < "$RUNNER_TEMP/npm-pack.json"
+          filename="$(node -e '
+            const pack = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (pack.length !== 1 || typeof pack[0].filename !== "string") {
+              throw new Error("npm pack did not report exactly one tarball filename");
+            }
+            process.stdout.write(pack[0].filename);
+          ' "$RUNNER_TEMP/npm-pack.json")"
+          tarball="$RUNNER_TEMP/$filename"
+          if [[ ! -f "$tarball" ]]; then
+            echo "npm pack did not create the reported tarball: $tarball" >&2
+            exit 1
+          fi
+          printf 'tarball=%s\n' "$tarball" >> "$GITHUB_OUTPUT"
+      - name: Publish npm tarball with trusted publishing and provenance
+        run: npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public
+      - name: Publish the same ClawPack to ClawHub
+        shell: bash
+        env:
+          CLAWHUB_TOKEN: ${{ secrets.CLAWHUB_TOKEN }}
+          NPM_TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          if [[ -z "${CLAWHUB_TOKEN:-}" ]]; then
+            echo "::warning::CLAWHUB_TOKEN is empty; skipping ClawHub publish."
+            exit 0
+          fi
+          clawhub_cli="$RUNNER_TEMP/clawhub-cli"
+          npm install --prefix "$clawhub_cli" --no-save "clawhub@0.28.0"
+          "$clawhub_cli/node_modules/.bin/clawhub" package publish "$NPM_TARBALL" --family code-plugin --wait --json

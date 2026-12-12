@@ -12,7 +12,13 @@
   "openclaw": {
     "extensions": [
       "./dist/index.js"
-    ]
+    ],
+    "compat": {
+      "pluginApi": ">=2026.12.1"
+    },
+    "build": {
+      "openclawVersion": "2026.12.1"
+    }
   },
   "files": [
     "dist",
@@ -28,6 +34,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run build",
     "test": "vitest run --dir test",
     "lint": "eslint src test scripts eslint.config.js index.ts",
     "typecheck": "tsc --noEmit",

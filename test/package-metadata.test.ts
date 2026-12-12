@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 type PeerMetadata = {
+  version?: string;
   main?: string;
   peerDependencies?: Record<string, string>;
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
@@ -10,15 +11,39 @@ type PeerMetadata = {
 
 const packagePath = fileURLToPath(new URL("../package.json", import.meta.url));
 const lockPath = fileURLToPath(new URL("../package-lock.json", import.meta.url));
+const pluginManifestPath = fileURLToPath(
+  new URL("../openclaw.plugin.json", import.meta.url),
+);
 const packageJson = JSON.parse(readFileSync(packagePath, "utf8")) as PeerMetadata & {
-  openclaw?: { extensions?: string[] };
+  openclaw?: {
+    extensions?: string[];
+    compat?: { pluginApi?: string };
+    build?: { openclawVersion?: string };
+  };
   files?: string[];
   scripts?: Record<string, string>;
   repository?: { type?: string; url?: string };
 };
 const packageLock = JSON.parse(readFileSync(lockPath, "utf8")) as {
+  version?: string;
   packages: Record<string, PeerMetadata>;
 };
+const pluginManifest = JSON.parse(
+  readFileSync(pluginManifestPath, "utf8"),
+) as { version?: string };
+
+describe("ClawHub package metadata", () => {
+  it("declares the verified OpenClaw compatibility and build baseline", () => {
+    expect(packageJson.openclaw?.compat?.pluginApi).toBe(">=2026.12.1");
+    expect(packageJson.openclaw?.build?.openclawVersion).toBe("2026.12.1");
+  });
+
+  it("keeps package, lockfile, and OpenClaw manifest versions aligned", () => {
+    expect(packageLock.version).toBe(packageJson.version);
+    expect(packageLock.packages[""]?.version).toBe(packageJson.version);
+    expect(pluginManifest.version).toBe(packageJson.version);
+  });
+});
 
 describe("OpenClaw peer metadata", () => {
   it("declares the tested minimum as an optional host-provided peer", () => {
