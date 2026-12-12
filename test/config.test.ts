@@ -4,15 +4,15 @@ import { describe, expect, it } from "vitest";
 import { HOSTED_RELAY_URL, parseConfig } from "../src/config.js";
 
 describe("parseConfig", () => {
-  it("defaults to rich mode and enables all event switches", () => {
+  it("defaults to the hosted relay, rich mode, and all event switches", () => {
     const config = parseConfig({});
 
     expect(config).toMatchObject({
-      relayUrl: "<HOSTED_RELAY_URL>",
-      displayUrl: "<invalid relay URL>",
-      relayUrlValid: false,
+      relayUrl: "https://push.getbarb.app",
+      displayUrl: "https://push.getbarb.app",
+      relayUrlValid: true,
       mode: "rich",
-      enabled: false,
+      enabled: true,
       events: {
         replies: true,
         approvals: true,
@@ -21,11 +21,11 @@ describe("parseConfig", () => {
         liveActivity: true,
       },
     });
-    expect(HOSTED_RELAY_URL).toBe("<HOSTED_RELAY_URL>");
+    expect(HOSTED_RELAY_URL).toBe("https://push.getbarb.app");
     expect(config.relaySecret).toBeUndefined();
   });
 
-  it("uses an explicit staging HTTPS URL instead of the hosted placeholder", () => {
+  it("honors an explicit staging HTTPS URL override", () => {
     const config = parseConfig({
       push: { relayUrl: "https://barb-push-relay-staging.example.workers.dev" },
     });
@@ -162,7 +162,7 @@ describe("parseConfig", () => {
     expect(config.relayUrlValid).toBe(false);
   });
 
-  it("keeps the manifest default and hosted placeholder in sync", () => {
+  it("keeps the manifest default and hosted relay URL in sync", () => {
     const manifestPath = fileURLToPath(
       new URL("../openclaw.plugin.json", import.meta.url),
     );
@@ -187,7 +187,7 @@ describe("parseConfig", () => {
     expect(manifest.activation.onStartup).toBe(true);
     expect(manifest.contracts.conversationAccess).toEqual(["read"]);
     expect(manifest.configSchema.properties.push.properties.relayUrl.default)
-      .toBe("<HOSTED_RELAY_URL>");
+      .toBe("https://push.getbarb.app");
     expect(manifest.configSchema.properties.push.properties.relayUrl.default)
       .toBe(HOSTED_RELAY_URL);
     expect(manifest.configSchema.properties.push.properties.events.properties.questions.default)

@@ -74,7 +74,7 @@ const status: BarbStatus = {
   protocol: 1,
   features: { liveActivity: false },
   mode: "rich",
-  relay: { url: "<HOSTED_RELAY_URL>" },
+  relay: { url: "https://push.getbarb.app" },
   events: prefs.events,
   conversationAccess: true,
   watcher: {

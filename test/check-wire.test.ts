@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkWire } from "../scripts/check-wire.js";
 
-const TAG = "relay-v1.0.0-rc.1";
+const TAG = "relay-v1.0.1";
 const RELAY_FILES = {
   "wire/v1.ts": "export const wireVersion = 1;\n",
   "wire/fixtures/v1/requests/health-ok.json": '{"ok":true}\n',

@@ -1,4 +1,4 @@
-export const HOSTED_RELAY_URL = "<HOSTED_RELAY_URL>";
+export const HOSTED_RELAY_URL = "https://push.getbarb.app";
 
 export type ContentMode = "rich" | "private" | "invalid";
 

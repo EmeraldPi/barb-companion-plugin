@@ -19,7 +19,7 @@
         "properties": {
           "relayUrl": {
             "type": "string",
-            "default": "<HOSTED_RELAY_URL>"
+            "default": "https://push.getbarb.app"
           },
           "mode": {
             "type": "string",

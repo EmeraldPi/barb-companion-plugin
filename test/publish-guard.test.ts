@@ -30,7 +30,7 @@ function writeFixture(
   const manifestUrl = options.manifestUrl ?? sourceUrl;
   const version = options.version ?? "0.1.0";
   const pluginTag = options.pluginTag ?? `plugin-v${version}`;
-  const relayTag = options.relayTag ?? "relay-v1.0.0";
+  const relayTag = options.relayTag ?? "relay-v1.0.1";
 
   mkdirSync(join(fixtureRoot, "src/wire"), { recursive: true });
   writeFileSync(
@@ -122,7 +122,7 @@ describe("npm publish guard", () => {
     const result = runGuard(writeFixture({ relayTag: "relay-v1.0.0-rc.1" }));
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("vendor tag must be relay-v1.0.0");
+    expect(result.stderr).toContain("vendor tag must be relay-v1.0.1");
   });
 
   it("rejects a tag that does not match the package version", () => {
