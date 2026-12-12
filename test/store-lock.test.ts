@@ -52,6 +52,7 @@ function preferences(paused: boolean): NotifPrefs {
       replies: true,
       approvals: true,
       pairing: true,
+      questions: true,
       liveActivity: true,
     },
     includeBackground: false,
@@ -172,6 +173,44 @@ describe("durable device store", () => {
     expect(await readJson<Record<string, NotifPrefs>>(join(directory, "prefs.json"))).toEqual({
       "device-1": preferences(true),
     });
+  });
+
+  it("defaults legacy question preferences on and persists an explicit opt-out", async () => {
+    const { store, directory } = await makeHarness();
+    const legacyPrefs = {
+      paused: false,
+      pausedUntil: null,
+      events: {
+        replies: true,
+        approvals: true,
+        pairing: true,
+        liveActivity: true,
+      },
+      includeBackground: false,
+      sessions: {},
+    };
+    await writeFile(
+      join(directory, "prefs.json"),
+      JSON.stringify({ "legacy-device": legacyPrefs }),
+    );
+
+    expect((await store.getPrefs("legacy-device")).events.questions).toBe(true);
+
+    const patched = await store.patchPrefs("legacy-device", {
+      events: { questions: false },
+    });
+    expect(patched.events.questions).toBe(false);
+    expect(
+      await readJson<Record<string, { events: { questions?: boolean } }>>(
+        join(directory, "prefs.json"),
+      ),
+    ).toMatchObject({ "legacy-device": { events: { questions: false } } });
+
+    const reopened = await createStore({
+      stateDir: roots[roots.length - 1]!,
+      now: () => new Date("2026-12-04T12:00:00.000Z"),
+    });
+    expect((await reopened.getPrefs("legacy-device")).events.questions).toBe(false);
   });
 
   it("does not apply a stale send result after the registration changes", async () => {

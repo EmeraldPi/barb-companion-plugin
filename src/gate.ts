@@ -72,7 +72,9 @@ export function shouldPush(
     ? "replies"
     : event.type === "approval"
       ? "approvals"
-      : "pairing";
+      : event.type === "question"
+        ? "questions"
+        : "pairing";
   if (!config.events[gatewayEvent]) return false;
   if (device.targets.alert.state !== "active") return false;
 
@@ -94,7 +96,7 @@ export function shouldPush(
   }
 
   if (
-    event.type === "approval" &&
+    (event.type === "approval" || event.type === "question") &&
     event.expiresAtMs <= now
   ) {
     return false;

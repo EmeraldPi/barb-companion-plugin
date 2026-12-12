@@ -65,6 +65,30 @@ function approval(
   };
 }
 
+function questionRecord(overrides: Record<string, unknown> = {}) {
+  const now = Date.now();
+  return {
+    id: "question-record-1",
+    questions: [{
+      questionId: "color",
+      header: "Color",
+      question: "Question text must not be forwarded",
+      options: [{ label: "Blue", value: "blue" }],
+      multiSelect: false,
+      isOther: false,
+      allowEmpty: false,
+      isSecret: false,
+    }],
+    sessionKey: "agent:main:session-1",
+    runId: "run-question-1",
+    createdAtMs: now,
+    expiresAtMs: now + 60_000,
+    status: "pending",
+    answers: ["Answer text must not be forwarded"],
+    ...overrides,
+  };
+}
+
 function device(deviceId: string): DeviceRecord {
   return {
     deviceId,
@@ -117,11 +141,14 @@ function pluginStateHarness(values = new Map<string, unknown>()) {
 function apiHarness(options: {
   makePairing?: (callbacks: WatcherClientCallbacks) => FakeClient | Promise<FakeClient>;
   makeApprovals?: (callbacks: WatcherClientCallbacks) => FakeClient | Promise<FakeClient>;
+  makeQuestions?: (callbacks: WatcherClientCallbacks) => FakeClient | Promise<FakeClient>;
   state?: ReturnType<typeof pluginStateHarness>;
 } = {}) {
   const combinedClients: FakeClient[] = [];
   const approvalClients: FakeClient[] = [];
+  const questionsClients: FakeClient[] = [];
   const combinedOptions: ClientOptions[] = [];
+  const questionsOptions: ClientOptions[] = [];
   const config = { gateway: { port: 18789 } };
   const state = options.state ?? pluginStateHarness();
   const api = {
@@ -139,12 +166,20 @@ function apiHarness(options: {
       approvalClients.push(client);
       return client;
     }),
+    createQuestionsClient: vi.fn(async (clientOptions: ClientOptions, callbacks: WatcherClientCallbacks) => {
+      questionsOptions.push(clientOptions);
+      const client = (await options.makeQuestions?.(callbacks)) ?? new FakeClient(callbacks);
+      questionsClients.push(client);
+      return client;
+    }),
   };
   return {
     api,
     combinedClients,
     approvalClients,
+    questionsClients,
     combinedOptions,
+    questionsOptions,
     state,
   };
 }
@@ -323,6 +358,178 @@ describe("gateway watcher", () => {
     expect(notify).not.toHaveBeenCalled();
     expect(store.mutateLedger).not.toHaveBeenCalled();
     await watcher.stop();
+  });
+
+  it("uses a dedicated questions scope and emits only safe fields for pending question requests", async () => {
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const notified: PushEvent[] = [];
+    const watcher = await startWatcher(harness.api, async (event) => {
+      notified.push(event);
+    }, store);
+
+    try {
+      await vi.waitFor(() => expect(harness.questionsClients).toHaveLength(1));
+      const questions = harness.questionsClients[0]!;
+      const approvals = harness.approvalClients[0]!;
+      const pairing = harness.combinedClients[0]!;
+      const pending = questionRecord();
+      questions.requestHandler = async (method) => {
+        throw new Error(`questions must not be listed or replayed: ${method}`);
+      };
+      approvals.requestHandler = async () => [];
+      pairing.requestHandler = async () => ({ pending: [], paired: [] });
+
+      await approvals.hello(["operator.approvals"], ["approvals"]);
+      await pairing.hello(["operator.pairing"]);
+      await questions.hello(["operator.questions"]);
+      await questions.event("question.requested", pending);
+      await approvals.event("question.requested", pending);
+      await pairing.event("question.requested", pending);
+      await questions.event("question.resolved", pending);
+
+      expect(harness.questionsOptions).toEqual([{
+        clientDisplayName: "Barb Companion",
+        mode: "backend",
+        caps: [],
+        scopes: ["operator.questions"],
+      }]);
+      expect(questions.started).toBe(true);
+      expect(questions).not.toBe(approvals);
+      expect(questions).not.toBe(pairing);
+      expect(watcher.status()).toMatchObject({
+        approvals: "live",
+        pairing: "subscribed",
+        questions: "live",
+      });
+      expect(notified).toEqual([{
+        type: "question",
+        eventId: "question-record-1",
+        createdAtMs: pending.createdAtMs,
+        expiresAtMs: pending.expiresAtMs,
+        questionId: "question-record-1",
+        sessionKey: "agent:main:session-1",
+      }]);
+      expect(await watcher.isPending(notified[0]!)).toBe(true);
+      expect(await watcher.isPending({ ...notified[0]!, expiresAtMs: Date.now() })).toBe(false);
+      expect(questions.requests).toEqual([]);
+      expect(JSON.stringify(notified)).not.toContain("Question text must not be forwarded");
+      expect(JSON.stringify(notified)).not.toContain("Answer text must not be forwarded");
+    } finally {
+      await watcher.stop();
+    }
+  });
+
+  it("ignores malformed, non-pending, resolved, and expired question events", async () => {
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const notify = vi.fn(async (_event: PushEvent) => {});
+    const watcher = await startWatcher(harness.api, notify, store);
+
+    try {
+      await vi.waitFor(() => expect(harness.questionsClients).toHaveLength(1));
+      const questions = harness.questionsClients[0]!;
+      await questions.hello(["operator.questions"]);
+      const valid = questionRecord();
+      for (const record of [
+        { ...valid, id: "  " },
+        { ...valid, sessionKey: "\n " },
+        { ...valid, sessionKey: undefined },
+        { ...valid, status: "answered" },
+        { ...valid, status: "cancelled" },
+        { ...valid, createdAtMs: Number.NaN },
+        { ...valid, expiresAtMs: Date.now() },
+        { ...valid, expiresAtMs: Number.NaN },
+      ]) {
+        await questions.event("question.requested", record);
+      }
+      await questions.event("question.resolved", valid);
+
+      expect(notify).not.toHaveBeenCalled();
+      expect(questions.requests).toEqual([]);
+    } finally {
+      await watcher.stop();
+    }
+  });
+
+  it("keeps questions scope and connection status independent from approvals and pairing", async () => {
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const notify = vi.fn(async (_event: PushEvent) => {});
+    const watcher = await startWatcher(harness.api, notify, store);
+
+    try {
+      await vi.waitFor(() => expect(harness.questionsClients).toHaveLength(1));
+      const questions = harness.questionsClients[0]!;
+      const approvals = harness.approvalClients[0]!;
+      const pairing = harness.combinedClients[0]!;
+      approvals.requestHandler = async () => [];
+      pairing.requestHandler = async () => ({ pending: [], paired: [] });
+      await approvals.hello(["operator.approvals"], ["approvals"]);
+      await pairing.hello(["operator.pairing"]);
+
+      await questions.hello([]);
+      await questions.event("question.requested", questionRecord());
+      expect(watcher.status()).toMatchObject({
+        approvals: "live",
+        pairing: "subscribed",
+        questions: "unavailable",
+      });
+      expect(notify).not.toHaveBeenCalled();
+
+      await questions.hello(["operator.questions"]);
+      expect(watcher.status().questions).toBe("live");
+      questions.connectError(new Error("temporary question disconnect"));
+      expect(watcher.status()).toMatchObject({
+        approvals: "live",
+        pairing: "subscribed",
+        questions: "connecting",
+      });
+    } finally {
+      await watcher.stop();
+    }
+  });
+
+  it("uses the capped retry schedule for questions and stop cancels a pending retry", async () => {
+    vi.useFakeTimers();
+    const { store } = storeHarness();
+    let attempts = 0;
+    const harness = apiHarness({
+      makeQuestions: () => {
+        attempts += 1;
+        throw new Error("temporary question-client failure");
+      },
+    });
+    const watcher = await startWatcher(harness.api, async () => {}, store);
+    await flush();
+
+    try {
+      expect(attempts).toBe(1);
+      for (const [delay, expectedAttempts] of [
+        [1_000, 2],
+        [2_000, 3],
+        [4_000, 4],
+        [8_000, 5],
+        [16_000, 6],
+        [30_000, 7],
+        [30_000, 8],
+      ]) {
+        await vi.advanceTimersByTimeAsync(delay);
+        expect(attempts).toBe(expectedAttempts);
+      }
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(attempts).toBe(8);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(attempts).toBe(9);
+      expect(harness.approvalClients).toHaveLength(1);
+    } finally {
+      await watcher.stop();
+    }
+
+    const attemptsAtStop = attempts;
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(attempts).toBe(attemptsAtStop);
   });
 
   it("marks pairing live only after receiving a request, skips silent and already-registered targets, and persists the observation", async () => {
@@ -674,17 +881,24 @@ describe("gateway watcher", () => {
     const harness = apiHarness();
     const watcher = await startWatcher(harness.api, async () => {}, store);
     await vi.waitFor(() => expect(harness.approvalClients).toHaveLength(1));
+    await vi.waitFor(() => expect(harness.questionsClients).toHaveLength(1));
     const approvals = harness.approvalClients[0]!;
     const pairing = harness.combinedClients[0]!;
+    const questions = harness.questionsClients[0]!;
     approvals.requestHandler = async () => [];
     pairing.requestHandler = async () => ({ pending: [], paired: [] });
+    questions.requestHandler = async (method) => {
+      throw new Error(`questions must not be listed or replayed: ${method}`);
+    };
     await approvals.hello(["operator.approvals"], ["approvals"]);
     await pairing.hello(["operator.pairing"]);
+    await questions.hello(["operator.questions"]);
     await flush();
 
     await watcher.stop();
     expect(approvals.stopped).toBe(1);
     expect(pairing.stopped).toBe(1);
+    expect(questions.stopped).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(pairing.requests.filter(({ method }) => method === "device.pair.list")).toHaveLength(1);

@@ -29,6 +29,7 @@ function prefs(overrides: Partial<NotifPrefs> = {}): NotifPrefs {
       replies: true,
       approvals: true,
       pairing: true,
+      questions: true,
       liveActivity: true,
     },
     includeBackground: false,
@@ -887,6 +888,7 @@ describe("push dispatcher", () => {
         replies: false,
         approvals: false,
         pairing: false,
+        questions: false,
         liveActivity: false,
       },
     }));

@@ -25,7 +25,7 @@ export interface BarbCommandDeps {
     mode: ParsedConfig["mode"];
     deviceCount: number;
     relayReachable: boolean;
-    watcher: Pick<WatcherStatus, "approvals" | "pairing">;
+    watcher: Pick<WatcherStatus, "approvals" | "pairing" | "questions">;
   } | undefined>;
 }
 
@@ -59,7 +59,8 @@ export async function handleBarbCommand(
           `Registered devices: ${status.deviceCount}\n` +
           `Relay reachable: ${status.relayReachable}\n` +
           `Approvals watcher: ${status.watcher.approvals}\n` +
-          `Pairing watcher: ${status.watcher.pairing}`,
+          `Pairing watcher: ${status.watcher.pairing}\n` +
+          `Questions watcher: ${status.watcher.questions}`,
       };
     }
 

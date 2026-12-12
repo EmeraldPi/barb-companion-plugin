@@ -157,6 +157,7 @@ function defaultPrefs(): NotifPrefs {
       replies: true,
       approvals: true,
       pairing: true,
+      questions: true,
       liveActivity: true,
     },
     includeBackground: false,

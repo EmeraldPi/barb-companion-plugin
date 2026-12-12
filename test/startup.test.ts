@@ -164,6 +164,7 @@ describe("plugin entry and startup wiring", () => {
 
     const approvalsClients: FakeGatewayClient[] = [];
     const pairingClients: FakeGatewayClient[] = [];
+    const questionsClients: FakeGatewayClient[] = [];
     const methods = new Map<string, RegisteredMethod>();
     const hooks = new Map<string, (event: unknown, context: unknown) => Promise<void>>();
     let service: { start(): Promise<void>; stop(): Promise<void> } | undefined;
@@ -249,6 +250,14 @@ describe("plugin entry and startup wiring", () => {
         approvalsClients.push(client);
         return client;
       }),
+      createQuestionsClient: vi.fn((
+        _options: unknown,
+        callbacks: WatcherClientCallbacks,
+      ) => {
+        const client = new FakeGatewayClient(callbacks);
+        questionsClients.push(client);
+        return client;
+      }),
     };
 
     plugin.register(api as never);
@@ -274,12 +283,16 @@ describe("plugin entry and startup wiring", () => {
     await vi.waitFor(() => {
       expect(approvalsClients[0]?.started).toBe(true);
       expect(pairingClients[0]?.started).toBe(true);
+      expect(questionsClients[0]?.started).toBe(true);
     });
     await approvalsClients[0]!.callbacks.onHelloOk({
       auth: { scopes: ["operator.approvals"] },
     });
     await pairingClients[0]!.callbacks.onHelloOk({
       auth: { scopes: ["operator.pairing"] },
+    });
+    await questionsClients[0]!.callbacks.onHelloOk({
+      auth: { scopes: ["operator.questions"] },
     });
 
     const invoke = rpcInvoker(methods);
@@ -292,7 +305,8 @@ describe("plugin entry and startup wiring", () => {
     expect(registration?.ok).toBe(true);
     expect((await readStatus()).text).toBe(
       "Mode: rich\nRegistered devices: 1\nRelay reachable: true\n" +
-        "Approvals watcher: live\nPairing watcher: subscribed",
+        "Approvals watcher: live\nPairing watcher: subscribed\n" +
+        "Questions watcher: live",
     );
 
     await hooks.get("agent_end")!(
@@ -365,6 +379,7 @@ describe("plugin entry and startup wiring", () => {
     await service!.stop();
     expect(approvalsClients[0]?.stopped).toBe(1);
     expect(pairingClients[0]?.stopped).toBe(1);
+    expect(questionsClients[0]?.stopped).toBe(1);
     const creationsAfterStop = storeCreationCount;
     expect((await readStatus()).text).toBe("Barb Companion is unavailable.");
     expect(storeCreationCount).toBe(creationsAfterStop);

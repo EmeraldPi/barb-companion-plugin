@@ -5,12 +5,14 @@ import type {
   DeviceRecord,
   PairingPushEvent,
   PushEvent,
+  QuestionPushEvent,
   WatcherStatus,
 } from "../types.js";
 
 const GATEWAY_RUNTIME_IMPORT = "openclaw/plugin-sdk/gateway-runtime";
 const APPROVALS_SCOPE = "operator.approvals";
 const PAIRING_SCOPE = "operator.pairing";
+const QUESTIONS_SCOPE = "operator.questions";
 const MAX_REPLAY_AGE_MS = 10 * 60 * 1_000;
 const PAIRING_RECONCILE_INTERVAL_MS = 10 * 60 * 1_000;
 const INITIAL_RETRY_MS = 1_000;
@@ -32,6 +34,13 @@ export interface PairingClientOptions {
   mode: "backend";
   caps: [];
   scopes: [typeof PAIRING_SCOPE];
+}
+
+export interface QuestionsClientOptions {
+  clientDisplayName: "Barb Companion";
+  mode: "backend";
+  caps: [];
+  scopes: [typeof QUESTIONS_SCOPE];
 }
 
 export interface WatcherGatewayClient {
@@ -73,6 +82,10 @@ export interface WatcherApi {
     config: unknown,
     callbacks: WatcherClientCallbacks,
   ) => WatcherGatewayClient | Promise<WatcherGatewayClient>;
+  createQuestionsClient?: (
+    options: QuestionsClientOptions,
+    callbacks: WatcherClientCallbacks,
+  ) => WatcherGatewayClient | Promise<WatcherGatewayClient>;
 }
 
 export interface GatewayWatcher {
@@ -94,7 +107,7 @@ interface ParsedPairingList {
   }>;
 }
 
-type ClientRole = "approvals" | "pairing";
+type ClientRole = "approvals" | "pairing" | "questions";
 
 interface ClientState {
   generation: number;
@@ -154,6 +167,33 @@ function parseApproval(value: unknown): ParsedApproval | undefined {
     ...(agentId === undefined ? {} : { agentId }),
   };
   return { event };
+}
+
+function questionFromLiveEvent(value: unknown): QuestionPushEvent | undefined {
+  if (!isRecord(value)) return undefined;
+  const questionId = nonEmptyString(value.id);
+  const sessionKey = nonEmptyString(value.sessionKey);
+  const createdAtMs = finiteNumber(value.createdAtMs);
+  const expiresAtMs = finiteNumber(value.expiresAtMs);
+  if (
+    questionId === undefined ||
+    sessionKey === undefined ||
+    createdAtMs === undefined ||
+    expiresAtMs === undefined ||
+    value.status !== "pending" ||
+    expiresAtMs <= Date.now()
+  ) {
+    return undefined;
+  }
+
+  return {
+    type: "question",
+    eventId: questionId,
+    createdAtMs,
+    expiresAtMs,
+    questionId,
+    sessionKey,
+  };
 }
 
 function parseApprovalList(value: unknown): ApprovalPushEvent[] | undefined {
@@ -259,7 +299,7 @@ function configFor(api: WatcherApi): unknown {
 
 function localGatewayClientOptions(
   config: unknown,
-  options: PairingClientOptions,
+  options: PairingClientOptions | QuestionsClientOptions,
   callbacks: WatcherClientCallbacks,
 ): Record<string, unknown> {
   const gateway = recordAt(config, "gateway");
@@ -336,6 +376,25 @@ async function createApprovalsClient(
   });
 }
 
+async function createQuestionsClient(
+  api: WatcherApi,
+  callbacks: WatcherClientCallbacks,
+): Promise<WatcherGatewayClient> {
+  const options: QuestionsClientOptions = {
+    clientDisplayName: "Barb Companion",
+    mode: "backend",
+    caps: [],
+    scopes: [QUESTIONS_SCOPE],
+  };
+  if (api.createQuestionsClient !== undefined) {
+    return api.createQuestionsClient(options, callbacks);
+  }
+  const runtime = await loadGatewayRuntime();
+  return new runtime.GatewayClient(
+    localGatewayClientOptions(configFor(api), options, callbacks),
+  );
+}
+
 function isPairingScopeRefusal(error: unknown): boolean {
   if (!isRecord(error)) {
     return typeof error === "string" &&
@@ -378,17 +437,22 @@ export async function startWatcher(
   const connections: Record<ClientRole, ClientState> = {
     approvals: { generation: 0, connected: false, scopeGranted: false },
     pairing: { generation: 0, connected: false, scopeGranted: false },
+    questions: { generation: 0, connected: false, scopeGranted: false },
   };
   let approvalsStatus: WatcherStatus["approvals"] = "connecting";
   let pairingStatus: WatcherStatus["pairing"] = "unavailable";
+  let questionsStatus: WatcherStatus["questions"] = "connecting";
   let pairingRevocationCheck = false;
   let approvalsReason: string | undefined;
   let pairingReason: string | undefined;
+  let questionsReason: string | undefined;
   let pairingEventReceived = false;
   let pairingReceiptStore: PairingReceiptStore | undefined;
   let pairingTimer: ReturnType<typeof setInterval> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryDelayMs = INITIAL_RETRY_MS;
+  let questionsRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  let questionsRetryDelayMs = INITIAL_RETRY_MS;
   let pairingRevision = 0;
   let pairingReconcileTail: Promise<void> = Promise.resolve();
   const clients = new Set<WatcherGatewayClient>();
@@ -404,10 +468,11 @@ export async function startWatcher(
   };
 
   const currentStatus = (): WatcherStatus => {
-    const reason = approvalsReason ?? pairingReason;
+    const reason = approvalsReason ?? pairingReason ?? questionsReason;
     return {
       approvals: approvalsStatus,
       pairing: pairingStatus,
+      questions: questionsStatus,
       pairingRevocationCheck,
       ...(reason === undefined ? {} : { reason }),
     };
@@ -427,6 +492,13 @@ export async function startWatcher(
     pairingStatus = status;
     pairingRevocationCheck = revocationCheck;
     pairingReason = reason;
+  };
+  const setQuestionsStatus = (
+    status: WatcherStatus["questions"],
+    reason?: string,
+  ) => {
+    questionsStatus = status;
+    questionsReason = reason;
   };
   const isCurrent = (role: ClientRole, generation: number) =>
     !stopped && generation === connections[role].generation;
@@ -628,6 +700,16 @@ export async function startWatcher(
       return;
     }
 
+    if (role === "questions") {
+      if (frame.event !== "question.requested") return;
+      const connection = connections.questions;
+      if (!connection.connected || !connection.scopeGranted) return;
+      const question = questionFromLiveEvent(frame.payload);
+      if (question === undefined) return;
+      await send(question);
+      return;
+    }
+
     if (frame.event === "device.pair.requested") {
       await acceptPairingEvent(frame.payload, generation);
       return;
@@ -708,6 +790,18 @@ export async function startWatcher(
       return;
     }
 
+    if (role === "questions") {
+      connection.connected = true;
+      connection.scopeGranted = scopes.has(QUESTIONS_SCOPE);
+      questionsRetryDelayMs = INITIAL_RETRY_MS;
+      if (!connection.scopeGranted) {
+        setQuestionsStatus("unavailable", "question events unavailable on this gateway");
+        return;
+      }
+      setQuestionsStatus("live");
+      return;
+    }
+
     if (!scopes.has(PAIRING_SCOPE)) {
       await disablePairingClient(generation, "pairing scope unavailable on this gateway");
       return;
@@ -739,6 +833,11 @@ export async function startWatcher(
     connection.scopeGranted = false;
     if (role === "approvals") {
       setApprovalsStatus(hadScope ? "connecting" : "unavailable", "watcher reconnecting");
+      return;
+    }
+
+    if (role === "questions") {
+      setQuestionsStatus(hadScope ? "connecting" : "unavailable", "question watcher reconnecting");
       return;
     }
 
@@ -783,6 +882,17 @@ export async function startWatcher(
     retryTimer.unref?.();
   }
 
+  function scheduleQuestionsRetry(): void {
+    if (stopped || questionsRetryTimer !== undefined) return;
+    const delay = questionsRetryDelayMs;
+    questionsRetryDelayMs = Math.min(MAX_RETRY_MS, questionsRetryDelayMs * 2);
+    questionsRetryTimer = setTimeout(() => {
+      questionsRetryTimer = undefined;
+      void beginStart("questions");
+    }, delay);
+    questionsRetryTimer.unref?.();
+  }
+
   async function startClient(role: ClientRole): Promise<void> {
     if (stopped) return;
     const connection = connections[role];
@@ -792,12 +902,17 @@ export async function startWatcher(
     try {
       client = role === "approvals"
         ? await createApprovalsClient(api, callbacks)
-        : await createPairingClient(api, callbacks);
+        : role === "questions"
+          ? await createQuestionsClient(api, callbacks)
+          : await createPairingClient(api, callbacks);
     } catch {
       if (!isCurrent(role, generation)) return;
       if (role === "approvals") {
         setApprovalsStatus("connecting", "approval watcher reconnecting");
         scheduleApprovalsRetry();
+      } else if (role === "questions") {
+        setQuestionsStatus("connecting", "question watcher reconnecting");
+        scheduleQuestionsRetry();
       } else {
         setPairingStatus("unavailable", false, "pairing scope unavailable on this gateway");
       }
@@ -819,6 +934,9 @@ export async function startWatcher(
       if (role === "approvals") {
         setApprovalsStatus("connecting", "approval watcher reconnecting");
         scheduleApprovalsRetry();
+      } else if (role === "questions") {
+        setQuestionsStatus("connecting", "question watcher reconnecting");
+        scheduleQuestionsRetry();
       } else {
         setPairingStatus("unavailable", false, "pairing scope unavailable on this gateway");
       }
@@ -832,6 +950,8 @@ export async function startWatcher(
 
   const approvalsStart = beginStart("approvals");
   void approvalsStart.catch(() => warn("Barb Companion could not start its approvals watcher."));
+  const questionsStart = beginStart("questions");
+  void questionsStart.catch(() => warn("Barb Companion could not start its questions watcher."));
   await beginStart("pairing");
 
   return {
@@ -846,6 +966,7 @@ export async function startWatcher(
       }
       setApprovalsStatus("unavailable");
       setPairingStatus("unavailable", false);
+      setQuestionsStatus("unavailable");
       if (pairingTimer !== undefined) {
         clearInterval(pairingTimer);
         pairingTimer = undefined;
@@ -853,6 +974,10 @@ export async function startWatcher(
       if (retryTimer !== undefined) {
         clearTimeout(retryTimer);
         retryTimer = undefined;
+      }
+      if (questionsRetryTimer !== undefined) {
+        clearTimeout(questionsRetryTimer);
+        questionsRetryTimer = undefined;
       }
       const starting = [...pendingStarts];
       const stopping = [...pendingStops];
@@ -914,6 +1039,14 @@ export async function startWatcher(
             pending.deviceId === event.deviceId &&
             pending.silent !== true,
         ) ?? false;
+      }
+
+      if (event.type === "question") {
+        const connection = connections.questions;
+        return connection.connected &&
+          connection.scopeGranted &&
+          connection.client !== undefined &&
+          event.expiresAtMs > now;
       }
 
       return false;

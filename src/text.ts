@@ -73,6 +73,8 @@ function privateAlert(event: PushEvent): Alert {
       return { title: "Barb", body: "Approval needed" };
     case "pairing":
       return { title: "Barb", body: "A new device wants to pair" };
+    case "question":
+      return { title: "Barb", body: "Question waiting" };
     case "test":
       return { title: "Barb", body: "Notifications are working" };
   }
@@ -104,6 +106,11 @@ function richAlert(event: PushEvent): Alert {
         body: `${device} · approve in the Control UI`,
       };
     }
+    case "question":
+      return {
+        title: "Question waiting",
+        body: "An agent needs your input",
+      };
     case "test":
       return { title: "Barb", body: "Notifications are working" };
   }
@@ -126,12 +133,28 @@ function eventData(snapshot: Snapshot, event: PushEvent): PushData {
       };
     case "pairing":
       return { ...base, requestId: event.requestId };
+    case "question":
+      return {
+        ...base,
+        sessionKey: event.sessionKey,
+        questionId: event.questionId,
+      };
     case "test":
       return base;
   }
 }
 
 function minimalData(snapshot: Snapshot, event: PushEvent): PushData {
+  if (event.type === "question") {
+    return {
+      v: 1,
+      type: event.type,
+      rid: snapshot.clientRegistrationId,
+      sessionKey: event.sessionKey,
+      questionId: event.questionId,
+    };
+  }
+
   return {
     v: 1,
     type: event.type,
@@ -147,6 +170,8 @@ function threadId(event: PushEvent): string | undefined {
       return event.sessionKey;
     case "pairing":
       return "pairing";
+    case "question":
+      return event.sessionKey;
     case "test":
       return undefined;
   }
@@ -163,6 +188,9 @@ function collapseId(event: PushEvent): string | undefined {
       break;
     case "pairing":
       value = event.requestId;
+      break;
+    case "question":
+      value = event.questionId;
       break;
     case "test":
       return undefined;

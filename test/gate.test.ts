@@ -41,6 +41,7 @@ function prefs(overrides: Partial<NotifPrefs> = {}): NotifPrefs {
       replies: true,
       approvals: true,
       pairing: true,
+      questions: true,
       liveActivity: true,
     },
     includeBackground: false,
@@ -76,6 +77,15 @@ const pairing: PushEvent = {
   requestId: "request-1",
   deviceId: "new-device",
   silent: false,
+};
+
+const question: PushEvent = {
+  type: "question",
+  eventId: "question-1",
+  createdAtMs: NOW,
+  questionId: "question-1",
+  sessionKey: "agent:main:session-1",
+  expiresAtMs: NOW + 60_000,
 };
 
 describe("push gate", () => {
@@ -114,6 +124,69 @@ describe("push gate", () => {
         NOW,
       ),
     ).toBe(false);
+  });
+
+  it("honors global and per-device question switches and pause", () => {
+    const questionSession = "agent:main:cron:daily";
+    const hiddenMutedQuestion = {
+      ...question,
+      sessionKey: questionSession,
+    } as PushEvent;
+
+    expect(shouldPush(device(), prefs(), question, config(), NOW)).toBe(true);
+    expect(
+      shouldPush(device(), prefs(), question, config({ questions: false }), NOW),
+    ).toBe(false);
+    expect(
+      shouldPush(
+        device(),
+        prefs({ events: { ...prefs().events, questions: false } }),
+        question,
+        config(),
+        NOW,
+      ),
+    ).toBe(false);
+    expect(shouldPush(device(), prefs({ paused: true }), question, config(), NOW))
+      .toBe(false);
+    expect(
+      shouldPush(
+        device(),
+        prefs({ pausedUntil: "2026-12-04T12:00:00.001Z" }),
+        question,
+        config(),
+        NOW,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPush(
+        device(),
+        prefs({ sessions: { [questionSession]: { muted: true } } }),
+        hiddenMutedQuestion,
+        config(),
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("suppresses expired questions", () => {
+    expect(
+      shouldPush(
+        device(),
+        prefs(),
+        { ...question, expiresAtMs: NOW },
+        config(),
+        NOW,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPush(
+        device(),
+        prefs(),
+        { ...question, expiresAtMs: NOW + 1 },
+        config(),
+        NOW,
+      ),
+    ).toBe(true);
   });
 
   it("lets approvals bypass session mutes while replies respect them", async () => {

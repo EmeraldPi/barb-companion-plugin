@@ -45,6 +45,10 @@
                 "type": "boolean",
                 "default": true
               },
+              "questions": {
+                "type": "boolean",
+                "default": true
+              },
               "liveActivity": {
                 "type": "boolean",
                 "default": true
