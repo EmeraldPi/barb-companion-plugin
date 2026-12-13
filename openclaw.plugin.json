@@ -2,7 +2,7 @@
   "id": "barb-companion",
   "name": "Barb Companion",
   "description": "Push notifications (and later Live Activities) for the Barb iOS app",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "activation": {
     "onStartup": true
   },
