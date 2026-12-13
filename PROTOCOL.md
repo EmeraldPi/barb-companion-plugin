@@ -309,7 +309,13 @@ client registration ID of the registration that received it:
 Unknown types and protocol versions are ignored by Barb. Rich reply text may
 contain an agent name, session label, and a reply preview; private mode uses
 generic text. Question alerts use fixed generic text in both modes and never
-include question text or answers. A question push carries the current
+include question text or answers — except a `secrets` tool credential request
+(exactly one `isSecret` question with a `secretStore` binding of kind
+`"secret"`), which gets a dedicated alert: rich mode titles it "Credential
+needed" and names the entry (`An agent is requesting <NAME>`, sanitized and
+capped at 60 graphemes); private mode says "Credential needed" without the
+name. The name is entry metadata; values are never read and never forwarded.
+A question push carries the current
 registration ID plus session and question IDs so a tap can open that session;
 the app's pending-question fetch supplies the panel state after connection.
 Foreground suppression uses the existing same-registration and visible-session

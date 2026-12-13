@@ -420,6 +420,90 @@ describe("gateway watcher", () => {
     }
   });
 
+  it("flags secret-store credential requests without forwarding the value", async () => {
+    const { store } = storeHarness();
+    const harness = apiHarness();
+    const notified: PushEvent[] = [];
+    const watcher = await startWatcher(harness.api, async (event) => {
+      notified.push(event);
+    }, store);
+
+    try {
+      await vi.waitFor(() => expect(harness.questionsClients).toHaveLength(1));
+      const questions = harness.questionsClients[0]!;
+      questions.requestHandler = async (method) => {
+        throw new Error(`questions must not be listed or replayed: ${method}`);
+      };
+      await questions.hello(["operator.questions"]);
+
+      const now = Date.now();
+      const secret = questionRecord({
+        id: "secret-record-1",
+        questions: [{
+          questionId: "api_key",
+          header: "API key",
+          question: "Enter the key. It must not be forwarded.",
+          options: [],
+          isSecret: true,
+          secretStore: {
+            name: "STRIPE_API_KEY",
+            kind: "secret",
+            allowedHosts: ["api.example.test"],
+            reason: "Needed for checkout",
+          },
+          secretStoreExisting: { updatedAtMs: now, updatedBy: "ipad" },
+        }],
+        answers: ["s3cr3t-value-must-not-be-forwarded"],
+      });
+      await questions.event("question.requested", secret);
+
+      // Anything that is not exactly one secret-store question stays generic.
+      const secretQuestion = secret.questions[0] as Record<string, unknown>;
+      const withoutStore = questionRecord({
+        id: "plain-secret-1",
+        questions: [{ ...secretQuestion, secretStore: undefined }],
+      });
+      await questions.event("question.requested", withoutStore);
+      const mixed = questionRecord({
+        id: "mixed-record-1",
+        questions: [secretQuestion, { questionId: "other", question: "Pick one.", options: [] }],
+      });
+      await questions.event("question.requested", mixed);
+
+      expect(notified).toEqual([
+        {
+          type: "question",
+          eventId: "secret-record-1",
+          createdAtMs: secret.createdAtMs,
+          expiresAtMs: secret.expiresAtMs,
+          questionId: "secret-record-1",
+          sessionKey: "agent:main:session-1",
+          secretStoreName: "STRIPE_API_KEY",
+        },
+        {
+          type: "question",
+          eventId: "plain-secret-1",
+          createdAtMs: withoutStore.createdAtMs,
+          expiresAtMs: withoutStore.expiresAtMs,
+          questionId: "plain-secret-1",
+          sessionKey: "agent:main:session-1",
+        },
+        {
+          type: "question",
+          eventId: "mixed-record-1",
+          createdAtMs: mixed.createdAtMs,
+          expiresAtMs: mixed.expiresAtMs,
+          questionId: "mixed-record-1",
+          sessionKey: "agent:main:session-1",
+        },
+      ]);
+      expect(JSON.stringify(notified)).not.toContain("s3cr3t");
+      expect(JSON.stringify(notified)).not.toContain("Enter the key");
+    } finally {
+      await watcher.stop();
+    }
+  });
+
   it("ignores malformed, non-pending, resolved, and expired question events", async () => {
     const { store } = storeHarness();
     const harness = apiHarness();

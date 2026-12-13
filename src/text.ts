@@ -74,7 +74,9 @@ function privateAlert(event: PushEvent): Alert {
     case "pairing":
       return { title: "Barb", body: "A new device wants to pair" };
     case "question":
-      return { title: "Barb", body: "Question waiting" };
+      return event.secretStoreName === undefined
+        ? { title: "Barb", body: "Question waiting" }
+        : { title: "Barb", body: "Credential needed" };
     case "test":
       return { title: "Barb", body: "Notifications are working" };
   }
@@ -107,9 +109,15 @@ function richAlert(event: PushEvent): Alert {
       };
     }
     case "question":
+      if (event.secretStoreName === undefined) {
+        return {
+          title: "Question waiting",
+          body: "An agent needs your input",
+        };
+      }
       return {
-        title: "Question waiting",
-        body: "An agent needs your input",
+        title: "Credential needed",
+        body: `An agent is requesting ${sanitizeDisplayText(event.secretStoreName, 60)}`,
       };
     case "test":
       return { title: "Barb", body: "Notifications are working" };

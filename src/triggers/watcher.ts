@@ -193,7 +193,32 @@ function questionFromLiveEvent(value: unknown): QuestionPushEvent | undefined {
     expiresAtMs,
     questionId,
     sessionKey,
+    ...secretStoreName(value),
   };
+}
+
+/// The entry name of a `secrets` tool credential request: exactly one
+/// question, `isSecret` with a `secretStore` binding of kind `"secret"`
+/// (and no `presentation`, which Barb cannot show). Anything else stays
+/// a generic question. Only the name is taken; answers are never read.
+function secretStoreName(value: Record<string, unknown>): {
+  secretStoreName?: string;
+} {
+  if (!Array.isArray(value.questions) || value.questions.length !== 1) {
+    return {};
+  }
+  const [only] = value.questions;
+  if (!isRecord(only)) return {};
+  if (only.isSecret !== true) return {};
+  if (only.presentation !== undefined && only.presentation !== null) {
+    return {};
+  }
+  const store = only.secretStore;
+  if (!isRecord(store)) return {};
+  if (store.kind !== "secret") return {};
+  const name = nonEmptyString(store.name);
+  if (name === undefined) return {};
+  return { secretStoreName: name };
 }
 
 function parseApprovalList(value: unknown): ApprovalPushEvent[] | undefined {

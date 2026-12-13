@@ -128,6 +128,11 @@ export interface QuestionPushEvent extends PushEventBase {
   questionId: string;
   sessionKey: string;
   expiresAtMs: number;
+  /// Set only when the record is exactly one `secrets` tool credential
+  /// request (`isSecret` with a `secretStore` binding of kind `"secret"`).
+  /// The entry name is metadata, never the value: pending secret questions
+  /// carry no answers.
+  secretStoreName?: string;
 }
 
 export interface TestPushEvent extends PushEventBase {

@@ -245,6 +245,66 @@ describe("notification text and send payloads", () => {
     }
   });
 
+  it("builds a dedicated credential alert for secret-store questions", () => {
+    const secretQuestion: PushEvent = {
+      type: "question",
+      eventId: "question-event-secret",
+      createdAtMs: Date.parse("2026-12-04T12:00:00.000Z"),
+      questionId: "secret-record-1",
+      sessionKey: "agent:main:session-1",
+      expiresAtMs: Date.parse("2026-12-04T12:01:00.000Z"),
+      secretStoreName: "STRIPE_API_KEY",
+    };
+    const rich = buildSend(snapshot("rid-current"), secretQuestion, "rich");
+    const privateAlert = buildSend(
+      snapshot("rid-current"),
+      secretQuestion,
+      "private",
+    );
+
+    expect(rich.alert).toEqual({
+      title: "Credential needed",
+      body: "An agent is requesting STRIPE_API_KEY",
+    });
+    expect(rich.data).toEqual({
+      v: 1,
+      type: "question",
+      rid: "rid-current",
+      sessionKey: "agent:main:session-1",
+      questionId: "secret-record-1",
+    });
+    expect(rich.threadId).toBe("agent:main:session-1");
+    expect(rich.collapseId).toBe("secret-record-1");
+    // Private mode names the need, not the entry.
+    expect(privateAlert.alert).toEqual({ title: "Barb", body: "Credential needed" });
+    expect(privateAlert.data).toEqual(rich.data);
+  });
+
+  it("sanitizes the secret entry name and never includes the value", () => {
+    const nasty: PushEvent = {
+      type: "question",
+      eventId: "question-event-secret",
+      createdAtMs: Date.parse("2026-12-04T12:00:00.000Z"),
+      questionId: "secret-record-1",
+      sessionKey: "agent:main:session-1",
+      expiresAtMs: Date.parse("2026-12-04T12:01:00.000Z"),
+      secretStoreName: "  BAD\u0000NAME  ",
+    };
+    const rich = buildSend(snapshot("rid-current"), nasty, "rich");
+    expect(rich.alert?.body).toBe("An agent is requesting BAD NAME");
+
+    const long: PushEvent = { ...nasty, secretStoreName: "A".repeat(100) };
+    const capped = buildSend(snapshot("rid-current"), long, "rich");
+    expect(capped.alert?.body).toBe(`An agent is requesting ${"A".repeat(59)}…`);
+
+    const withValue = Object.assign({}, nasty, {
+      answers: ["s3cr3t-value-must-not-be-forwarded"],
+    }) as PushEvent;
+    const request = buildSend(snapshot("rid-current"), withValue, "rich");
+    expect(JSON.stringify(request)).not.toContain("s3cr3t");
+    expect(payloadBytes(request)).toBeLessThanOrEqual(4096);
+  });
+
   it("preserves question routing data when payload fallback drops the thread id", () => {
     const sessionKey = "s".repeat(2100);
     const request = buildSend(
