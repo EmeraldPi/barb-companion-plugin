@@ -1,6 +1,6 @@
 {
   "name": "@emeraldpi/barb-companion-plugin",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Push notifications for the Barb iOS app",
   "license": "MIT",
   "repository": {
