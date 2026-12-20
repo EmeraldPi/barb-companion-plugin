@@ -52,7 +52,10 @@ openclaw config set plugins.entries.barb-companion.config.push.events.replies fa
 Per-device pause, event preferences, and reply mutes are managed through the
 `barb.prefs.*` RPC methods. **Pairing alerts ignore notification pause, and
 approval alerts ignore a session's reply mute.** The gateway-wide and
-per-device event switches still apply to both.
+per-device event switches still apply to both. A device can also suppress
+reply alerts for matching sessions with `excludeSessionPatterns` full-key
+wildcard rules (for example `agent:*:explicit:poller-*`); approvals, pairing
+alerts, and questions are unaffected.
 
 ## Manage registered devices
 

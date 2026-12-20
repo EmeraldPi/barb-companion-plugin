@@ -315,6 +315,7 @@ describe("plugin entry and startup wiring", () => {
         success: true,
         messages: [{
           role: "assistant",
+          stopReason: "stop",
           content: "The reply is ready.",
           id: "message-42",
         }],

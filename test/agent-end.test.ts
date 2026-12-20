@@ -8,7 +8,7 @@ import {
 import type { PushEvent } from "../src/types.js";
 
 function assistant(content: unknown, extras: Record<string, unknown> = {}) {
-  return { role: "assistant", content, ...extras };
+  return { role: "assistant", stopReason: "stop", content, ...extras };
 }
 
 function context(overrides: Partial<AgentEndContext> = {}): AgentEndContext {
@@ -40,6 +40,98 @@ describe("agent_end reply source", () => {
     vi.setSystemTime(new Date("2026-12-04T12:00:00.000Z"));
   });
 
+  it.each([
+    ["new user turn", { role: "user", content: "Continue" }],
+    ["reasoning only", assistant([{ type: "thinking", thinking: "private" }], { stopReason: "stop" })],
+    ["unmarked commentary", assistant([{ type: "text", text: "Checking the merge." }], { stopReason: undefined })],
+    ["tool preamble", assistant("Checking", { stopReason: "toolUse" })],
+    ["commentary phase", assistant("Checking", { phase: "commentary", stopReason: "stop" })],
+    ["mixed tool step", assistant([{ type: "text", text: "Checking" }, { type: "toolCall" }], { stopReason: "stop" })],
+    ["previous run", assistant("Old", { __openclaw: { runId: "previous" }, stopReason: "stop" })],
+    ["pending tool result", { role: "toolResult", content: "internal" }],
+  ])("emits no event even for generic alerts: %s", async (_name, last) => {
+    const notify = vi.fn(async () => {});
+    await onAgentEnd(context(), {
+      success: true,
+      messages: [assistant("Old answer", { stopReason: "stop" }), last],
+    }, notify);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("keeps raw model-run output silent but sends poller and directed final replies", async () => {
+    const notified: PushEvent[] = [];
+    const verdict = "Verdict: APPROVE WITH CHANGES";
+    const modelSession = "model-run-43a949b7-0485-4362-ad96-f00419520c71";
+    const pollerSession = "poller-1797700000123456789";
+    async function finish(key: string, sessionId: string, text: string, runId: string) {
+      await onAgentEnd(context({ sessionKey: key, sessionId, runId }), {
+        success: true,
+        runId,
+        messages: [assistant([{ type: "text", text }], { runId })],
+      }, async (event) => { notified.push(event); });
+    }
+
+    for (const text of [verdict, "Plan v1 Issue #68", "NONE"]) {
+      await finish(`agent:main:explicit:${modelSession}`, modelSession, text, `review-${text.length}`);
+    }
+    expect(notified).toEqual([]);
+
+    // The poller shape alone no longer suppresses a final reply; only a
+    // device's explicit excludeSessionPatterns preference does (gate).
+    await finish(`agent:homelab:explicit:${pollerSession}`, pollerSession, verdict, "poll");
+    await finish("agent:main:explicit:issue-68", "issue-68", verdict, "direct");
+    expect(notified).toMatchObject([
+      { type: "reply", eventId: "poll", preview: verdict },
+      { type: "reply", eventId: "direct", preview: verdict },
+    ]);
+  });
+
+  it.each(["inter_session", "internal_system"])(
+    "does not treat %s input provenance as proof the final reply is internal-only",
+    async (kind) => {
+      const notified: PushEvent[] = [];
+      await onAgentEnd(context(), {
+        success: true,
+        messages: [
+          { role: "user", content: "Review this change", provenance: { kind } },
+          assistant("Verdict: APPROVE WITH CHANGES"),
+        ],
+      }, async (event) => { notified.push(event); });
+      expect(notified).toMatchObject([
+        { type: "reply", preview: "Verdict: APPROVE WITH CHANGES" },
+      ]);
+    },
+  );
+
+  it("keeps a final reply eligible when the trigger origin is absent", async () => {
+    const notified: PushEvent[] = [];
+    await onAgentEnd(context({ trigger: undefined }), {
+      success: true,
+      messages: [assistant("Ready")],
+    }, async (event) => { notified.push(event); });
+    expect(notified).toHaveLength(1);
+  });
+
+  it.each(["final", "final_answer"])("accepts a marked %s reply without stopReason", async (phase) => {
+    const notified: PushEvent[] = [];
+    await onAgentEnd(context(), {
+      messages: [assistant("Ready", { phase, stopReason: undefined })],
+    }, async (event) => { notified.push(event); });
+    expect(notified).toMatchObject([{ type: "reply", preview: "Ready" }]);
+  });
+
+  it("accepts final text without a block type but skips commentary and thinking", async () => {
+    const notified: PushEvent[] = [];
+    await onAgentEnd(context(), {
+      messages: [assistant([
+        { phase: "commentary", text: "Checking" },
+        { type: "thinking", text: "private" },
+        { text: "Ready" },
+      ], { stopReason: "stop" })],
+    }, async (event) => { notified.push(event); });
+    expect(notified).toMatchObject([{ type: "reply", preview: "Ready" }]);
+  });
+
   it("uses the latest assistant text blocks, resolved agent name, and run id", async () => {
     const notified: PushEvent[] = [];
 
@@ -50,11 +142,14 @@ describe("agent_end reply source", () => {
         messages: [
           assistant("An earlier answer", { id: "old-message" }),
           { role: "user", content: "follow up" },
+          assistant("Checking the merge.", { stopReason: null }),
           assistant([
+            { type: "thinking", thinking: "private" },
+            { type: "text", phase: "commentary", text: "interim" },
             { type: "text", text: "## Finished" },
             { type: "image", url: "https://example.com/private.png" },
             { type: "text", text: "**with care**" },
-          ], { id: "last-message", timestamp: 1_796_428_800_000 }),
+          ], { stopReason: "stop", id: "last-message", timestamp: 1_796_428_800_000 }),
         ],
       },
       async (event) => {
@@ -190,6 +285,7 @@ describe("agent_end reply source", () => {
     ["unsuccessful run", { success: false }],
     ["reported error", { error: new Error("run failed") }],
     ["aborted run", { stopReason: "abort" }],
+    ["pending tools", { stopReason: "toolUse" }],
   ])("skips an explicit failure signal: %s", async (_label, failure) => {
     let calls = 0;
 

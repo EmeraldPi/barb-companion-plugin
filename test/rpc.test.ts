@@ -396,6 +396,7 @@ describe("Barb RPC surface", () => {
         liveActivity: true,
       },
       includeBackground: false,
+      excludeSessionPatterns: [],
       sessions: {},
     });
 
@@ -422,6 +423,7 @@ describe("Barb RPC surface", () => {
         liveActivity: true,
       },
       includeBackground: false,
+      excludeSessionPatterns: [],
       sessions: {
         "agent:main:second": {
           muted: true,
@@ -429,6 +431,91 @@ describe("Barb RPC surface", () => {
         },
       },
     });
+  });
+
+  it("patches excludeSessionPatterns alone, clears with [], and preserves includeBackground", async () => {
+    const testHarness = await harness();
+
+    const patched = await testHarness.invoke("barb.prefs.patch", {
+      includeBackground: true,
+      excludeSessionPatterns: [" agent:*:explicit:poller-* "],
+    });
+    expect(patched?.payload).toMatchObject({
+      includeBackground: true,
+      excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+    });
+
+    // Patching includeBackground alone preserves the patterns...
+    const toggled = await testHarness.invoke("barb.prefs.patch", {
+      includeBackground: false,
+    });
+    expect(toggled?.payload).toMatchObject({
+      includeBackground: false,
+      excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+    });
+
+    // ...and an empty array clears them without touching other fields.
+    const cleared = await testHarness.invoke("barb.prefs.patch", {
+      excludeSessionPatterns: [],
+    });
+    expect(cleared?.payload).toMatchObject({
+      includeBackground: false,
+      excludeSessionPatterns: [],
+    });
+  });
+
+  it("rejects invalid excludeSessionPatterns and leaves stored preferences unchanged", async () => {
+    const testHarness = await harness();
+    await testHarness.invoke("barb.prefs.patch", {
+      excludeSessionPatterns: ["agent:main:keep-*"],
+    });
+
+    const invalid: unknown[] = [
+      "agent:main:*",
+      [42],
+      [""],
+      ["   "],
+      ["a\tb"],
+      ["a:b", " a:b "],
+      ["x".repeat(257)],
+      Array.from({ length: 33 }, (_, index) => `agent:main:s${index}`),
+    ];
+    for (const patterns of invalid) {
+      const rejected = await testHarness.invoke("barb.prefs.patch", {
+        excludeSessionPatterns: patterns,
+      });
+      expect(rejected?.ok).toBe(false);
+      expect(rejected?.error?.code).toBe("INVALID_REQUEST");
+    }
+
+    const prefs = await testHarness.invoke("barb.prefs.get");
+    expect(prefs?.payload).toMatchObject({
+      excludeSessionPatterns: ["agent:main:keep-*"],
+    });
+  });
+
+  it("keeps excludeSessionPatterns isolated per device", async () => {
+    const testHarness = await harness();
+    await testHarness.invoke(
+      "barb.prefs.patch",
+      { excludeSessionPatterns: ["agent:main:a-*"] },
+      "device-a",
+    );
+    await testHarness.invoke(
+      "barb.prefs.patch",
+      { excludeSessionPatterns: ["agent:main:b-*"] },
+      "device-b",
+    );
+
+    expect(
+      (await testHarness.invoke("barb.prefs.get", {}, "device-a"))?.payload,
+    ).toMatchObject({ excludeSessionPatterns: ["agent:main:a-*"] });
+    expect(
+      (await testHarness.invoke("barb.prefs.get", {}, "device-b"))?.payload,
+    ).toMatchObject({ excludeSessionPatterns: ["agent:main:b-*"] });
+    expect(
+      (await testHarness.invoke("barb.prefs.get", {}, "device-c"))?.payload,
+    ).toMatchObject({ excludeSessionPatterns: [] });
   });
 
   it("unregister removes the device and its preferences", async () => {

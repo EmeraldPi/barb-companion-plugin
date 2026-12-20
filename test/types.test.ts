@@ -56,6 +56,7 @@ const prefs: NotifPrefs = {
     liveActivity: true,
   },
   includeBackground: false,
+  excludeSessionPatterns: ["agent:*:explicit:poller-*"],
   sessions: {},
 };
 
@@ -96,6 +97,7 @@ describe("shared plugin contracts", () => {
     expect(snapshot.target.kind).toBe("alert");
     expect(invalidAlertTarget.kind).toBe("liveactivity");
     expect(prefs.paused).toBe(false);
+    expect(prefs.excludeSessionPatterns).toEqual(["agent:*:explicit:poller-*"]);
     expect(event.type).toBe("approval");
     expect(status.protocol).toBe(1);
     expect(invalidFeatures.liveActivity).toBe(true);
