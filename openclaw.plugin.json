@@ -86,7 +86,7 @@
     },
     "push.includeBackgroundSessions": {
       "label": "Include Background Sessions",
-      "help": "Also send reply alerts for background sessions (cron, heartbeat, and subagent). Internal model runs are always suppressed."
+      "help": "Also send reply alerts for background sessions (cron, heartbeat, and subagent). Internal model runs and hidden internal-effects sessions are always suppressed."
     },
     "push.excludeSessionPatterns": {
       "label": "Excluded Session Patterns",

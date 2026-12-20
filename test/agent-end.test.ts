@@ -58,10 +58,12 @@ describe("agent_end reply source", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it("keeps raw model-run output silent but sends poller and directed final replies", async () => {
+  it("keeps raw model-run and internal-effects output silent but sends poller and directed final replies", async () => {
     const notified: PushEvent[] = [];
     const verdict = "Verdict: APPROVE WITH CHANGES";
     const modelSession = "model-run-43a949b7-0485-4362-ad96-f00419520c71";
+    const internalEffectsKey =
+      "agent:main:internal-session-effects:40de9636-8d18-41c9-824a-d6c50bc2e7f9-061af19b45feb887";
     const pollerSession = "poller-1797700000123456789";
     async function finish(key: string, sessionId: string, text: string, runId: string) {
       await onAgentEnd(context({ sessionKey: key, sessionId, runId }), {
@@ -73,6 +75,7 @@ describe("agent_end reply source", () => {
 
     for (const text of [verdict, "Plan v1 Issue #68", "NONE"]) {
       await finish(`agent:main:explicit:${modelSession}`, modelSession, text, `review-${text.length}`);
+      await finish(internalEffectsKey, internalEffectsKey, text, `internal-${text.length}`);
     }
     expect(notified).toEqual([]);
 

@@ -4,7 +4,7 @@ import {
   stripMarkdown,
   truncateGraphemes,
 } from "../text.js";
-import { isRawModelRunSessionKey } from "../session-patterns.js";
+import { isInternalOnlySessionKey } from "../session-patterns.js";
 import type { PushEvent, ReplyPushEvent } from "../types.js";
 
 export interface AgentDirectoryEntry {
@@ -176,11 +176,13 @@ export async function onAgentEnd(
   if (hasExplicitFailure(event)) return;
   const sessionKey = nonEmptyString(ctx.sessionKey);
   // Raw gateway model runs return their output to the caller, never to a
-  // chat. Every other session stays eligible here; the plugin-settings
-  // reply filters and background gate decide at dispatch time. The run's
-  // input provenance (for example inter_session or internal_system) does not
-  // by itself prove the final output was internal-only.
-  if (sessionKey === undefined || isRawModelRunSessionKey(sessionKey)) return;
+  // chat. OpenClaw also stores suppressed run effects in hidden internal
+  // session-effects sessions. Every other session stays eligible here; the
+  // plugin-settings reply filters and background gate decide at dispatch
+  // time. The run's input provenance (for example inter_session or
+  // internal_system) does not by itself prove the final output was
+  // internal-only.
+  if (sessionKey === undefined || isInternalOnlySessionKey(sessionKey)) return;
 
   const finalMessage = finalAssistantReply(ctx, event);
   if (finalMessage === undefined) return;

@@ -302,31 +302,45 @@ describe("push gate", () => {
     expect(shouldPush(device(), prefs(), pairing, excludedConfig(), NOW)).toBe(true);
   });
 
-  it("suppresses raw model-run replies at the gate while other explicit sessions stay eligible", async () => {
-    const modelRunReply: Extract<PushEvent, { type: "reply" }> = {
-      type: "reply",
-      eventId: "run-model",
-      createdAtMs: NOW,
-      sessionKey: "agent:main:explicit:model-run-43a949b7-0485-4362-ad96-f00419520c71",
-      agentId: "main",
-      agentName: "Main",
-      preview: "Done",
-    };
+  it("suppresses internal-only replies at the gate while other explicit sessions stay eligible", async () => {
+    const internalReplies: Array<Extract<PushEvent, { type: "reply" }>> = [
+      {
+        type: "reply",
+        eventId: "run-model",
+        createdAtMs: NOW,
+        sessionKey: "agent:main:explicit:model-run-43a949b7-0485-4362-ad96-f00419520c71",
+        agentId: "main",
+        agentName: "Main",
+        preview: "Done",
+      },
+      {
+        type: "reply",
+        eventId: "run-internal-effects",
+        createdAtMs: NOW,
+        sessionKey:
+          "agent:main:internal-session-effects:40de9636-8d18-41c9-824a-d6c50bc2e7f9-061af19b45feb887",
+        agentId: "main",
+        agentName: "Main",
+        preview: "Verdict: APPROVE WITH CHANGES",
+      },
+    ];
 
-    expect(shouldPush(device(), prefs(), modelRunReply, config(), NOW)).toBe(false);
-    expect(
-      shouldPush(device(), prefs({ includeBackground: true }), modelRunReply, config(), NOW),
-    ).toBe(false);
-    // No plugin setting re-enables raw model runs: suppression is automatic.
-    expect(
-      shouldPush(
-        device(),
-        prefs(),
-        modelRunReply,
-        config({}, { includeBackgroundSessions: true }),
-        NOW,
-      ),
-    ).toBe(false);
+    for (const internalReply of internalReplies) {
+      expect(shouldPush(device(), prefs(), internalReply, config(), NOW)).toBe(false);
+      expect(
+        shouldPush(device(), prefs({ includeBackground: true }), internalReply, config(), NOW),
+      ).toBe(false);
+      // No plugin setting re-enables internal-only sessions: suppression is automatic.
+      expect(
+        shouldPush(
+          device(),
+          prefs(),
+          internalReply,
+          config({}, { includeBackgroundSessions: true }),
+          NOW,
+        ),
+      ).toBe(false);
+    }
     const directedReply: Extract<PushEvent, { type: "reply" }> = {
       ...reply,
       sessionKey: "agent:main:explicit:issue-68",

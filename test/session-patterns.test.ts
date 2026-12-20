@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  isInternalOnlySessionKey,
+  isInternalSessionEffectsKey,
   isRawModelRunSessionKey,
   matchesAnySessionPattern,
   matchesSessionPattern,
@@ -9,6 +11,8 @@ import {
 
 const MODEL_RUN_KEY =
   "agent:main:explicit:model-run-43a949b7-0485-4362-ad96-f00419520c71";
+const INTERNAL_EFFECTS_KEY =
+  "agent:main:internal-session-effects:40de9636-8d18-41c9-824a-d6c50bc2e7f9-061af19b45feb887";
 const POLLER_KEY = "agent:homelab:explicit:poller-1797700000123456789";
 
 describe("session pattern matching", () => {
@@ -138,5 +142,36 @@ describe("raw model-run session keys", () => {
     "agent:main:session-1",
   ])("does not treat %s as a raw model run", (sessionKey) => {
     expect(isRawModelRunSessionKey(sessionKey)).toBe(false);
+  });
+});
+
+describe("internal-only session keys", () => {
+  it.each([
+    INTERNAL_EFFECTS_KEY,
+    "agent:main:internal-session-effects:legacy-run-1797700000-061af19b45feb887",
+    "agent:homelab:internal-session-effects:incognito-run-061af19b45feb887",
+    "agent:main:internal-session-effects:run_1.2-3",
+  ])("recognizes hidden internal-effects key %s", (sessionKey) => {
+    expect(isInternalSessionEffectsKey(sessionKey)).toBe(true);
+    expect(isInternalOnlySessionKey(sessionKey)).toBe(true);
+  });
+
+  it.each([
+    MODEL_RUN_KEY,
+    POLLER_KEY,
+    "agent:main:internal-session-effects:",
+    "agent:main:internal-session-effects:run:extra",
+    "agent:main:internal-session-effects:run with space",
+    "agent::internal-session-effects:run",
+    "agent:main:foo:internal-session-effects:run",
+    "internal-session-effects:run",
+  ])("does not classify %s as hidden internal-effects", (sessionKey) => {
+    expect(isInternalSessionEffectsKey(sessionKey)).toBe(false);
+  });
+
+  it("treats both raw model runs and hidden internal-effects keys as internal-only", () => {
+    expect(isInternalOnlySessionKey(MODEL_RUN_KEY)).toBe(true);
+    expect(isInternalOnlySessionKey(INTERNAL_EFFECTS_KEY)).toBe(true);
+    expect(isInternalOnlySessionKey("agent:main:explicit:issue-68")).toBe(false);
   });
 });

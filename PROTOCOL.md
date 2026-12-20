@@ -75,12 +75,21 @@ providers without either signal will not produce reply alerts. Exclude
 reasoning and commentary blocks before composing the preview. These checks
 precede dispatch, so private mode cannot turn an internal step into a generic alert.
 
-One explicit session shape is reserved for raw script output, not chat
-delivery: `agent:<id>:explicit:model-run-<UUIDv4>` from [OpenClaw gateway
+Two internal-only session shapes are not chat delivery. The historical
+explicit shape, `agent:<id>:explicit:model-run-<UUIDv4>`, comes from
+[OpenClaw gateway
 inference](https://github.com/openclaw/openclaw/blob/v2026.12.1/src/cli/capability-cli/model.ts#L370-L398).
-A gateway model run returns its output to the caller, so the producer and the
-dispatch gate skip it even with background alerts on. This is a naming
-convention, not a delivery receipt; recheck the shape when upgrading the CLI.
+In OpenClaw 2026.12.10, `sessionEffects: "internal"` stores suppressed run
+effects under a hidden identity
+`agent:<id>:internal-session-effects:<run>-<digest>` (with optional
+`incognito-` or `legacy-` run prefixes) from
+[`internal-session-key.ts`](https://github.com/openclaw/openclaw/blob/0f68edcaed4adacaf1ce2df4d887bf603949b664/src/config/sessions/internal-session-key.ts#L10-L55),
+used by the embedded command path for suppressed model-run effects
+([`run-embedded-attempt.ts`](https://github.com/openclaw/openclaw/blob/0f68edcaed4adacaf1ce2df4d887bf603949b664/src/agents/command/run-embedded-attempt.ts#L133-L150)).
+A gateway model run returns its output to the caller, and hidden
+internal-effects sessions contain only suppressed effects, so the producer and
+the dispatch gate skip both even with background alerts on. These are naming
+conventions, not delivery receipts; recheck them when upgrading the CLI.
 
 The issue poller's `agent:<id>:explicit:poller-<19 decimal digits>` sessions
 are not skipped by shape. A final reply from one is eligible like any other
@@ -303,8 +312,8 @@ Session filters are gateway-wide plugin settings, not per-device
 preferences: `push.includeBackgroundSessions` (boolean, default `false`)
 and `push.excludeSessionPatterns` (default `[]`) under
 `plugins.entries.barb-companion.config.push`. They apply identically to
-every registered device. There is no setting for raw model runs; those are
-always suppressed at the gate.
+every registered device. There is no setting for raw model runs or hidden
+internal-effects sessions; those are always suppressed at the gate.
 
 `excludeSessionPatterns` suppresses reply alerts — only replies — whose full
 session key matches a rule, regardless of `includeBackgroundSessions` or the
