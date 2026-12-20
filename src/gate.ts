@@ -83,10 +83,16 @@ export function shouldPush(
   if (!normalized.events[gatewayEvent]) return false;
 
   if (event.type === "reply") {
+    // Malformed plugin-settings filters fail closed for replies only;
+    // approvals, questions, pairing, and test pushes never reach this.
+    if (!config.sessionFiltersValid) return false;
     if (isRawModelRunSessionKey(event.sessionKey)) return false;
+    // Session filters come from the gateway's plugin settings and apply to
+    // every device. Any per-device copies in stored prefs are legacy data:
+    // they still round-trip through the store but never gate a push.
     if (
       matchesAnySessionPattern(
-        normalized.excludeSessionPatterns,
+        config.excludeSessionPatterns,
         event.sessionKey,
       )
     ) {
@@ -95,7 +101,7 @@ export function shouldPush(
     const hidden = isHiddenSession(event.sessionKey) ||
       event.trigger === "cron" ||
       event.trigger === "heartbeat";
-    if (hidden && !normalized.includeBackground) return false;
+    if (hidden && !config.includeBackgroundSessions) return false;
     if (isSessionMuteActive(normalized, event.sessionKey, now)) return false;
   }
 

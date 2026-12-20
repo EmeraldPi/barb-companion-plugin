@@ -76,6 +76,9 @@ export interface NotifPrefs {
   paused: boolean;
   pausedUntil: string | null;
   events: EventSwitches;
+  // Legacy read shape for `barb.prefs.get`: these report the gateway's
+  // effective plugin-settings filters, not a per-device policy. Stored
+  // per-device copies from older versions are preserved but ignored.
   includeBackground: boolean;
   excludeSessionPatterns: string[];
   sessions: Record<string, SessionPreference>;
@@ -85,8 +88,6 @@ export interface NotifPrefsPatch {
   paused?: boolean;
   pausedUntil?: string | null;
   events?: Partial<EventSwitches>;
-  includeBackground?: boolean;
-  excludeSessionPatterns?: string[];
   sessions?: Record<string, SessionPreference | null>;
 }
 

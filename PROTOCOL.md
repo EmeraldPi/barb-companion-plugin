@@ -84,13 +84,14 @@ convention, not a delivery receipt; recheck the shape when upgrading the CLI.
 
 The issue poller's `agent:<id>:explicit:poller-<19 decimal digits>` sessions
 are not skipped by shape. A final reply from one is eligible like any other
-explicit session unless the device excludes it with `excludeSessionPatterns`
-(below) or the background gate hides it. More generally, the provenance of
+explicit session unless the plugin settings exclude it with
+`excludeSessionPatterns` (below) or the background gate hides it. More
+generally, the provenance of
 the input that prompted a run — for example inter-session or internal-system
 input — does not by itself prove the final output was internal-only, and an
 absent or ambiguous origin keeps the session's existing eligibility. Send
-user-facing summaries to a conversation session when they must bypass a
-device's exclusions.
+user-facing summaries to a conversation session when they must bypass the
+plugin-settings exclusions.
 
 The hook context has no `sessionKind`; its `trigger` is the preferred
 background signal when it is `cron` or `heartbeat` (the declared trigger
@@ -284,8 +285,8 @@ type NotifPrefs = {
     questions: boolean;
     liveActivity: boolean;
   }; // all true by default
-  includeBackground: boolean; // default false
-  excludeSessionPatterns: string[]; // default []
+  includeBackground: boolean; // legacy read shape: effective plugin setting (default false)
+  excludeSessionPatterns: string[]; // legacy read shape: effective plugin setting (default [])
   sessions: Record<string, { muted: true; until?: string }>;
 };
 ```
@@ -298,17 +299,35 @@ mutes. An expired `pausedUntil` is normalized to `paused: false` and
 map but no longer suppresses notifications. Older saved preferences that omit
 `events.questions` default it to `true`.
 
+Session filters are gateway-wide plugin settings, not per-device
+preferences: `push.includeBackgroundSessions` (boolean, default `false`)
+and `push.excludeSessionPatterns` (default `[]`) under
+`plugins.entries.barb-companion.config.push`. They apply identically to
+every registered device. There is no setting for raw model runs; those are
+always suppressed at the gate.
+
 `excludeSessionPatterns` suppresses reply alerts — only replies — whose full
-session key matches a rule, regardless of `includeBackground` or the reply
-preview. Approvals, pairing alerts, and questions are unaffected. Matching is
-case-sensitive over the full UTF-8 session key: `*` matches zero or more bytes
-(including `:`) and every other character is literal; there is no escape
-syntax or regular expression. `barb.prefs.patch` replaces the whole list when
-the field is present and preserves it when the field is absent; `[]` clears
-it. A patch fails with `INVALID_REQUEST` when the list has more than 32 rules,
-a rule is empty after trimming ASCII spaces, contains ASCII control
+session key matches a rule, regardless of `includeBackgroundSessions` or the
+reply preview. Approvals, pairing alerts, and questions are unaffected.
+Matching is case-sensitive over the full UTF-8 session key: `*` matches zero
+or more bytes (including `:`) and every other character is literal; there is
+no escape syntax or regular expression. The list has at most 32 rules; a
+rule is empty after trimming ASCII spaces, contains ASCII control
 characters, exceeds 256 UTF-8 bytes, or duplicates another rule after
-trimming. Saved preferences that omit the field load as `[]`.
+trimming — or a non-boolean `includeBackgroundSessions` — makes the filters
+malformed. Malformed filters fail closed for replies only: the gateway
+logs one warning at startup and suppresses every reply alert, while
+approvals, questions, pairing alerts, live activities, and test pushes are
+unaffected. Fixing the plugin settings restores reply alerts; no other
+configuration is disabled by malformed filters.
+
+For compatibility, `barb.prefs.get` (and `barb.prefs.patch` responses)
+still report `includeBackground` and `excludeSessionPatterns`, always with
+the effective plugin-settings values. `barb.prefs.patch` rejects any patch
+containing either field with `INVALID_REQUEST` and the message `session
+filters are configured in plugin settings`, writing nothing — including when
+the patch also carries otherwise valid fields. Values stored by older
+per-device versions remain in `prefs.json` untouched but are ignored.
 
 Pairing alerts intentionally ignore a device's pause setting; this security
 exception ensures new-device approval requests are not hidden. Approval alerts

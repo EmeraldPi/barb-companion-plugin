@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { ParsedConfig } from "./config.js";
 import type { PushDispatcher } from "./dispatch.js";
 import type { RelayClient, RelayResponse } from "./relay-client.js";
-import { validateExcludeSessionPatterns } from "./session-patterns.js";
 import type { DeviceStore } from "./store.js";
 import type {
   BarbStatus,
@@ -17,6 +16,8 @@ const HEALTH_CACHE_MS = 5 * 60 * 1_000;
 const HEALTH_TIMEOUT_MS = 2_000;
 const UNSUPPORTED_ACTIVITY =
   "live activities unsupported by this plugin version";
+const FILTERS_IN_PLUGIN_SETTINGS =
+  "session filters are configured in plugin settings";
 const METHOD_SCOPES = [
   ["barb.status", "operator.read"],
   ["barb.push.register", "operator.write"],
@@ -215,17 +216,8 @@ function prefsPatch(value: unknown): NotifPrefsPatch | undefined {
     }
     patch.pausedUntil = record.pausedUntil as string | null;
   }
-  if (Object.hasOwn(record, "includeBackground")) {
-    if (typeof record.includeBackground !== "boolean") return undefined;
-    patch.includeBackground = record.includeBackground;
-  }
-  if (Object.hasOwn(record, "excludeSessionPatterns")) {
-    const patterns = validateExcludeSessionPatterns(
-      record.excludeSessionPatterns,
-    );
-    if (patterns === undefined) return undefined;
-    patch.excludeSessionPatterns = patterns;
-  }
+  // Filter keys never reach this parser: the patch handler rejects them
+  // explicitly before any write, so a mixed patch cannot half-apply.
 
   if (Object.hasOwn(record, "events")) {
     const events = exactRecord(record.events, [
@@ -269,6 +261,17 @@ function prefsPatch(value: unknown): NotifPrefsPatch | undefined {
     patch.sessions = sessions;
   }
   return patch;
+}
+
+function withEffectiveFilters(
+  prefs: NotifPrefs,
+  config: ParsedConfig,
+): NotifPrefs {
+  return {
+    ...prefs,
+    includeBackground: config.includeBackgroundSessions,
+    excludeSessionPatterns: [...config.excludeSessionPatterns],
+  };
 }
 
 function logSafely(logger: RelayHealthLogger, message: string): void {
@@ -553,16 +556,25 @@ export function registerRpcMethods(
     const request = getRequestContext(context);
     if (request === undefined) return;
     try {
-      const prefs: NotifPrefs = await request.runtime.store.getPrefs(
-        request.deviceId,
+      const stored = await request.runtime.store.getPrefs(request.deviceId);
+      context.respond(
+        true,
+        withEffectiveFilters(stored, options.getConfig()),
       );
-      context.respond(true, prefs);
     } catch {
       callError(context, "UNAVAILABLE", "notification preferences are unavailable");
     }
   });
 
   register("barb.prefs.patch", async (context) => {
+    if (
+      isRecord(context.params) &&
+      (Object.hasOwn(context.params, "includeBackground") ||
+        Object.hasOwn(context.params, "excludeSessionPatterns"))
+    ) {
+      callError(context, "INVALID_REQUEST", FILTERS_IN_PLUGIN_SETTINGS);
+      return;
+    }
     const patch = prefsPatch(context.params);
     if (patch === undefined) {
       callError(context, "INVALID_REQUEST", "invalid notification preferences");
@@ -575,7 +587,10 @@ export function registerRpcMethods(
         request.deviceId,
         patch,
       );
-      context.respond(true, prefs);
+      context.respond(
+        true,
+        withEffectiveFilters(prefs, options.getConfig()),
+      );
     } catch {
       callError(context, "UNAVAILABLE", "notification preferences could not be saved");
     }

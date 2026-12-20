@@ -14,8 +14,10 @@ that account (`0600`).
 - `devices.json` contains registered device IDs, APNs device tokens,
   environment/topic, relay send keys, registration IDs, and registration
   timestamps.
-- `prefs.json` contains per-device pause, event, background, session-exclusion,
-  and session-mute preferences.
+- `prefs.json` contains per-device pause, event, and session-mute
+  preferences. Records saved by older versions may also carry background and
+  session-exclusion fields; they are preserved but ignored. Those filters now
+  live in the gateway's plugin settings and apply to every device.
 - `ledger.json` contains notification event IDs and send status to prevent
   duplicate notifications. Entries older than seven days are removed and the
   ledger is capped at 5,000 entries.

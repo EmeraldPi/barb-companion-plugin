@@ -195,17 +195,27 @@ describe("push dispatcher", () => {
     });
   });
 
-  it("suppresses replies matching excludeSessionPatterns but still sends approvals", async () => {
+  it("suppresses replies matching plugin-settings excludeSessionPatterns on every device but still sends approvals", async () => {
     const pollerKey = "agent:homelab:explicit:poller-1797700000123456789";
     const setup = await harness({
       preferences: {
+        // A legacy per-device pattern that matches nothing must not matter:
+        // it neither adds exclusions nor exempts this device.
         "device-1": prefs({
           includeBackground: true,
-          excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+          excludeSessionPatterns: ["agent:unrelated:*"],
         }),
       },
+      config: () => parseConfig({
+        push: {
+          relayUrl: "https://relay.example.com",
+          includeBackgroundSessions: true,
+          excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+        },
+      }),
     });
     await registerDevice(setup.store, "device-1", "a".repeat(64));
+    await registerDevice(setup.store, "device-2", "b".repeat(64));
 
     await setup.dispatcher.notify({
       type: "reply",
@@ -226,8 +236,10 @@ describe("push dispatcher", () => {
     });
     await setup.dispatcher.waitForRetries();
 
-    expect(setup.sends).toHaveLength(1);
-    expect(setup.sends[0]?.data).toMatchObject({ type: "approval" });
+    // The reply reaches nobody; the approval still reaches every device.
+    expect(setup.sends).toHaveLength(2);
+    expect(setup.sends.every((send) => send.data?.type === "approval"))
+      .toBe(true);
   });
 
   it("does not replay pending events created at or before registration", async () => {

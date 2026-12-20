@@ -47,7 +47,7 @@ function normalizePattern(value: unknown): string | undefined {
 }
 
 /**
- * Strict validation for `barb.prefs.patch`: returns the trimmed patterns, or
+ * Strict validation for the plugin-settings `excludeSessionPatterns`: returns the trimmed patterns, or
  * `undefined` when the value is not an array of at most 32 unique, non-empty
  * rules of at most 256 UTF-8 bytes each without ASCII controls. An empty
  * array is valid and clears the exclusions.

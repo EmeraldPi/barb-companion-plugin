@@ -176,8 +176,8 @@ export async function onAgentEnd(
   if (hasExplicitFailure(event)) return;
   const sessionKey = nonEmptyString(ctx.sessionKey);
   // Raw gateway model runs return their output to the caller, never to a
-  // chat. Every other session stays eligible here; per-device reply
-  // exclusions and the background gate decide at dispatch time. The run's
+  // chat. Every other session stays eligible here; the plugin-settings
+  // reply filters and background gate decide at dispatch time. The run's
   // input provenance (for example inter_session or internal_system) does not
   // by itself prove the final output was internal-only.
   if (sessionKey === undefined || isRawModelRunSessionKey(sessionKey)) return;

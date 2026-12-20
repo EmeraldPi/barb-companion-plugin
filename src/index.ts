@@ -165,6 +165,8 @@ export function createBarbCompanionPlugin(
         safeLog(api.logger, "error", "Barb Companion has an unsupported content mode; pushes are disabled.");
       } else if (!config.relayUrlValid) {
         safeLog(api.logger, "error", "Barb Companion has an invalid relay URL; pushes are disabled.");
+      } else if (!config.sessionFiltersValid) {
+        safeLog(api.logger, "warn", "Barb Companion has invalid reply session filters in plugin settings; reply notifications are disabled until the settings are fixed.");
       }
 
       const healthProbe = createRelayHealthProbe({

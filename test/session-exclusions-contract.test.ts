@@ -22,9 +22,9 @@ import type { RegisterRequest } from "../src/wire/v1.js";
 
 // Independent verification probes for the plugin half of the notification
 // filters. S1: reply eligibility (producer table at the end, raw model runs at
-// dispatch). S2: per-device excludeSessionPatterns (wildcard contract, rule
-// validation, persistence and RPC invariants, dispatch). Not covered here: the
-// Barb app (S3) and cross-version or live checks (S4).
+// dispatch). S2: plugin-settings session filters (wildcard contract, rule
+// validation, legacy stored-preference handling and RPC invariants, dispatch).
+// Not covered here: the Barb app (S3) and cross-version or live checks (S4).
 
 const NOW = Date.parse("2026-12-04T12:00:00.000Z");
 const POLLER = "agent:homelab:explicit:poller-1797700000123456789";
@@ -178,7 +178,13 @@ function registration(token: string, suffix: string) {
   };
 }
 
-async function rpcHarness(seed?: unknown) {
+async function rpcHarness(
+  seed?: unknown,
+  filters: {
+    includeBackgroundSessions?: boolean;
+    excludeSessionPatterns?: string[];
+  } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "barb-exclusions-rpc-"));
   roots.push(root);
   const stateDir = join(root, "state");
@@ -211,7 +217,17 @@ async function rpcHarness(seed?: unknown) {
         watcher: { status: () => WATCHER },
       }),
       getConfig: () =>
-        parseConfig({ push: { relayUrl: "https://relay.example.test" } }),
+        parseConfig({
+          push: {
+            relayUrl: "https://relay.example.test",
+            ...(filters.includeBackgroundSessions === undefined
+              ? {}
+              : { includeBackgroundSessions: filters.includeBackgroundSessions }),
+            ...(filters.excludeSessionPatterns === undefined
+              ? {}
+              : { excludeSessionPatterns: filters.excludeSessionPatterns }),
+          },
+        }),
       getConversationAccess: () => true,
       getHealthStatus: async () => ({ reachable: true, contractOk: true }),
       getRelayLastError: () => undefined,
@@ -237,13 +253,14 @@ async function rpcHarness(seed?: unknown) {
 }
 
 describe("excludeSessionPatterns persistence and RPC invariants", () => {
-  it("reports [] for a legacy prefs.json without rewriting it and leaves other records alone", async () => {
+  it("reports effective settings for a legacy prefs.json without rewriting it and leaves other records alone", async () => {
     const legacy = {
       dev: {
         paused: true,
         pausedUntil: "2099-01-01T00:00:00.000Z",
         events: { replies: false, approvals: true, pairing: true, liveActivity: false },
         includeBackground: true,
+        excludeSessionPatterns: ["agent:legacy:stored-*"],
         sessions: {
           "agent:main:s1": { muted: true, until: "2099-01-01T00:00:00.000Z" },
           "agent:main:s2": { muted: true },
@@ -257,70 +274,116 @@ describe("excludeSessionPatterns persistence and RPC invariants", () => {
         sessions: {},
       },
     };
-    const h = await rpcHarness(legacy);
+    const h = await rpcHarness(legacy, {
+      includeBackgroundSessions: false,
+      excludeSessionPatterns: ["agent:config:effective-*"],
+    });
     const before = await readFile(h.prefsPath, "utf8");
+    // Stored legacy filter values are preserved on disk but no longer a
+    // policy: get reports the effective plugin settings instead.
     const expected = {
       paused: true,
       pausedUntil: "2099-01-01T00:00:00.000Z",
       events: { replies: false, approvals: true, pairing: true, questions: true, liveActivity: false },
-      includeBackground: true,
-      excludeSessionPatterns: [],
+      includeBackground: false,
+      excludeSessionPatterns: ["agent:config:effective-*"],
       sessions: legacy.dev.sessions,
     };
     expect((await h.call("barb.prefs.get")).payload).toEqual(expected);
     expect(await readFile(h.prefsPath, "utf8")).toBe(before);
 
-    const patched = await h.call("barb.prefs.patch", {
+    const rejected = await h.call("barb.prefs.patch", {
       excludeSessionPatterns: ["agent:*:explicit:poller-*"],
     });
-    expect(patched.payload).toEqual({
-      ...expected,
-      excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+    expect(rejected.ok).toBe(false);
+    expect(rejected.error).toEqual({
+      code: "INVALID_REQUEST",
+      message: "session filters are configured in plugin settings",
     });
+    expect(await readFile(h.prefsPath, "utf8")).toBe(before);
     const stored = JSON.parse(await readFile(h.prefsPath, "utf8")) as Record<string, unknown>;
     expect(stored.other).toEqual(legacy.other);
+    // The stored record itself is untouched, legacy fields included.
+    expect(stored.dev).toEqual(legacy.dev);
   });
 
   it.each([
-    ["includeBackground", { includeBackground: true }],
     ["events", { events: { replies: false } }],
     ["sessions", { sessions: { "agent:x:y": { muted: true } } }],
     ["paused", { paused: true }],
     ["pausedUntil", { pausedUntil: "2099-01-01T00:00:00.000Z" }],
     ["nothing", {}],
-  ])("keeps the exclusion list when %s is patched alone", async (_name, patch) => {
-    const h = await rpcHarness();
+  ])("keeps the effective filters when %s is patched alone", async (_name, patch) => {
     const rules = ["agent:*:explicit:poller-*", "agent:main:s1"];
-    await h.call("barb.prefs.patch", { excludeSessionPatterns: rules });
+    const h = await rpcHarness(undefined, {
+      includeBackgroundSessions: true,
+      excludeSessionPatterns: rules,
+    });
     expect((await h.call("barb.prefs.patch", patch)).payload)
-      .toMatchObject({ excludeSessionPatterns: rules });
+      .toMatchObject({
+        includeBackground: true,
+        excludeSessionPatterns: rules,
+      });
     expect((await h.call("barb.prefs.get")).payload)
-      .toMatchObject({ excludeSessionPatterns: rules });
+      .toMatchObject({
+        includeBackground: true,
+        excludeSessionPatterns: rules,
+      });
   });
 
-  it("changes only the list when the list is patched alone: trims, keeps order, clears with []", async () => {
-    const h = await rpcHarness();
+  it("rejects list patches and keeps effective filters in patch responses", async () => {
+    const rules = ["agent:config:keep-*"];
+    const h = await rpcHarness(undefined, {
+      includeBackgroundSessions: true,
+      excludeSessionPatterns: rules,
+    });
     const others = (
       await h.call("barb.prefs.patch", {
         paused: true,
-        includeBackground: true,
         events: { replies: false },
         sessions: { "agent:x:y": { muted: true } },
       })
     ).payload as Record<string, unknown>;
-    const withList = (list: string[]) => ({ ...others, excludeSessionPatterns: list });
-    expect((await h.call("barb.prefs.patch", { excludeSessionPatterns: [" z* ", "a*"] })).payload)
-      .toEqual(withList(["z*", "a*"]));
-    expect((await h.call("barb.prefs.patch", { excludeSessionPatterns: [] })).payload)
-      .toEqual(withList([]));
+    expect(others).toMatchObject({
+      includeBackground: true,
+      excludeSessionPatterns: rules,
+    });
+    for (const list of [["z*", "a*"], []] as string[][]) {
+      const rejected = await h.call("barb.prefs.patch", {
+        excludeSessionPatterns: list,
+      });
+      expect(rejected.ok).toBe(false);
+      expect(rejected.error).toEqual({
+        code: "INVALID_REQUEST",
+        message: "session filters are configured in plugin settings",
+      });
+    }
+    expect((await h.call("barb.prefs.get")).payload).toMatchObject({
+      paused: true,
+      events: { replies: false },
+      sessions: { "agent:x:y": { muted: true } },
+      includeBackground: true,
+      excludeSessionPatterns: rules,
+    });
   });
 
   it("leaves prefs.json byte-identical after every rejected patch, mixed valid and invalid fields included", async () => {
-    const h = await rpcHarness();
-    await h.call("barb.prefs.patch", {
-      includeBackground: true,
-      excludeSessionPatterns: ["keep-*"],
-    });
+    const h = await rpcHarness(
+      {
+        dev: {
+          paused: false,
+          pausedUntil: null,
+          events: { replies: true, approvals: true, pairing: true, questions: true, liveActivity: true },
+          includeBackground: true,
+          excludeSessionPatterns: ["keep-*"],
+          sessions: {},
+        },
+      },
+      {
+        includeBackgroundSessions: true,
+        excludeSessionPatterns: ["agent:config:effective-*"],
+      },
+    );
     const before = await readFile(h.prefsPath, "utf8");
     const invalid: unknown[] = [
       { excludeSessionPatterns: Array.from({ length: 33 }, (_, index) => `r${index}`) },
@@ -339,13 +402,15 @@ describe("excludeSessionPatterns persistence and RPC invariants", () => {
       expect(rejected.ok).toBe(false);
       expect(rejected.error).toEqual({
         code: "INVALID_REQUEST",
-        message: "invalid notification preferences",
+        message: "session filters are configured in plugin settings",
       });
       expect(await readFile(h.prefsPath, "utf8")).toBe(before);
     }
+    // Stored legacy values stay on disk untouched; get reports the
+    // effective plugin-settings values instead.
     expect((await h.call("barb.prefs.get")).payload).toMatchObject({
       includeBackground: true,
-      excludeSessionPatterns: ["keep-*"],
+      excludeSessionPatterns: ["agent:config:effective-*"],
     });
 
     const fresh = await rpcHarness();
@@ -355,35 +420,48 @@ describe("excludeSessionPatterns persistence and RPC invariants", () => {
     expect(await readFile(fresh.prefsPath, "utf8")).toBe(freshBefore);
   });
 
-  it("scopes the list to its device through re-registration, token transfer and unregister", async () => {
-    const h = await rpcHarness();
+  it("applies the same plugin-settings filters to every device through registration changes", async () => {
+    const rules = ["agent:config:every-device-*"];
+    const h = await rpcHarness(undefined, {
+      includeBackgroundSessions: true,
+      excludeSessionPatterns: rules,
+    });
     const [tokenA, tokenB, tokenC] = ["a", "b", "c"].map((c) => c.repeat(64));
     await h.store.registerTarget("dev-a", registration(tokenA, "a1"));
     await h.store.registerTarget("dev-b", registration(tokenB, "b1"));
-    await h.call("barb.prefs.patch", { excludeSessionPatterns: ["pa*"] }, "dev-a");
-    await h.call(
-      "barb.prefs.patch",
-      { excludeSessionPatterns: ["pb*"], includeBackground: true },
-      "dev-b",
-    );
-    const listOf = async (id: string) =>
-      ((await h.call("barb.prefs.get", {}, id)).payload as {
+    const effectiveOf = async (id: string) =>
+      (await h.call("barb.prefs.get", {}, id)).payload as {
+        includeBackground: boolean;
         excludeSessionPatterns: string[];
-      }).excludeSessionPatterns;
-    expect(await listOf("dev-a")).toEqual(["pa*"]);
-    expect(await listOf("dev-b")).toEqual(["pb*"]);
-    expect(await listOf("dev-c")).toEqual([]);
+      };
+    for (const id of ["dev-a", "dev-b", "dev-c"]) {
+      expect(await effectiveOf(id)).toMatchObject({
+        includeBackground: true,
+        excludeSessionPatterns: rules,
+      });
+    }
 
     await h.store.registerTarget("dev-a", registration(tokenC, "a2"));
-    expect(await listOf("dev-a")).toEqual(["pa*"]);
+    expect(await effectiveOf("dev-a")).toMatchObject({
+      excludeSessionPatterns: rules,
+    });
 
     await h.store.registerTarget("dev-b", registration(tokenC, "b2"));
-    expect(await listOf("dev-a")).toEqual([]);
-    expect(await listOf("dev-b")).toEqual(["pb*"]);
+    expect(await effectiveOf("dev-a")).toMatchObject({
+      excludeSessionPatterns: rules,
+    });
+    expect(await effectiveOf("dev-b")).toMatchObject({
+      excludeSessionPatterns: rules,
+    });
 
     expect((await h.call("barb.push.unregister", {}, "dev-b")).payload)
       .toEqual({ ok: true, removed: true });
-    expect(await listOf("dev-b")).toEqual([]);
+    // Unregistering removes the stored record, never the gateway-wide
+    // effective filters: a later get still reports plugin settings.
+    expect(await effectiveOf("dev-b")).toMatchObject({
+      includeBackground: true,
+      excludeSessionPatterns: rules,
+    });
   });
 
   it("loses no preference when two store instances patch one device concurrently", async () => {
@@ -391,22 +469,23 @@ describe("excludeSessionPatterns persistence and RPC invariants", () => {
     const second = await h.openStore();
     await Promise.all(
       Array.from({ length: 10 }, (_, index) => [
-        h.call("barb.prefs.patch", { excludeSessionPatterns: [`p${index}`] }),
         h.call("barb.prefs.patch", { sessions: { [`k${index}`]: { muted: true } } }),
         second.patchPrefs("dev", { sessions: { [`m${index}`]: { muted: true } } }),
-        h.call("barb.prefs.patch", { includeBackground: index % 2 === 0 }),
       ]).flat(),
     );
     const final = await h.store.getPrefs("dev");
     expect(Object.keys(final.sessions)).toHaveLength(20);
-    expect(final.excludeSessionPatterns).toHaveLength(1);
-    expect(final.excludeSessionPatterns[0]).toMatch(/^p\d$/u);
     expect(await second.getPrefs("dev")).toEqual(final);
+    expect((await h.call("barb.prefs.get")).payload).toMatchObject({
+      excludeSessionPatterns: [],
+      includeBackground: false,
+      sessions: final.sessions,
+    });
   });
 });
 
 describe("excludeSessionPatterns at dispatch", () => {
-  it("silences a matching reply only on the device that excluded it, never other events", async () => {
+  it("silences a matching reply on every device, never other events, and always silences raw model runs", async () => {
     const root = await mkdtemp(join(tmpdir(), "barb-exclusions-dispatch-"));
     roots.push(root);
     const sends: Array<Parameters<RelayClient["send"]>[0]> = [];
@@ -418,6 +497,18 @@ describe("excludeSessionPatterns at dispatch", () => {
     });
     const ledger = await createLedger(store, { now: () => NOW });
     ledgers.push(ledger);
+    let currentConfig = parseConfig({
+      push: { relayUrl: "https://relay.example.com" },
+    });
+    const setFilters = (includeBackgroundSessions: boolean, patterns: string[]) => {
+      currentConfig = parseConfig({
+        push: {
+          relayUrl: "https://relay.example.com",
+          includeBackgroundSessions,
+          excludeSessionPatterns: patterns,
+        },
+      });
+    };
     const dispatcher = createDispatcher({
       store,
       ledger,
@@ -428,7 +519,7 @@ describe("excludeSessionPatterns at dispatch", () => {
           return { status: 200, body: { ok: true, apnsStatus: 200 } };
         },
       },
-      config: () => parseConfig({ push: { relayUrl: "https://relay.example.com" } }),
+      config: () => currentConfig,
       getPrefs: (deviceId) => store.getPrefs(deviceId),
       watcher: { isPending: async () => true },
       now: () => NOW,
@@ -478,25 +569,32 @@ describe("excludeSessionPatterns at dispatch", () => {
       silent: false,
     });
 
-    // No built-in poller rule: the same key notifies everyone until a device opts out.
+    // No built-in poller rule: the same key notifies everyone until the
+    // plugin settings exclude it.
     expect(await reachedBy(reply(POLLER))).toEqual(["A", "B"]);
 
-    await store.patchPrefs("device-a", {
-      includeBackground: true,
-      excludeSessionPatterns: ["agent:*:explicit:poller-*"],
-    });
-    expect(await reachedBy(reply(POLLER))).toEqual(["B"]);
+    // Gateway-wide: the exclusion silences the reply on every device.
+    setFilters(true, ["agent:*:explicit:poller-*"]);
+    expect(await reachedBy(reply(POLLER))).toEqual([]);
+    // Raw model runs stay suppressed even with background sessions on:
+    // there is no switch for them.
     expect(await reachedBy(reply(MODEL_RUN))).toEqual([]);
     expect(await reachedBy(approval(POLLER))).toEqual(["A", "B"]);
     expect(await reachedBy(question(POLLER))).toEqual(["A", "B"]);
     expect(await reachedBy(pairing)).toEqual(["A", "B"]);
 
-    await store.patchPrefs("device-a", { excludeSessionPatterns: ["agent:*abc"] });
+    setFilters(true, ["agent:*abc"]);
     expect(await reachedBy(reply("agent:main:session-1"))).toEqual(["A", "B"]);
-    expect(await reachedBy(reply("agent:xabc"))).toEqual(["B"]);
-    expect(await reachedBy(reply("agent:abc"))).toEqual(["B"]);
+    expect(await reachedBy(reply("agent:xabc"))).toEqual([]);
+    expect(await reachedBy(reply("agent:abc"))).toEqual([]);
 
-    await store.patchPrefs("device-a", { excludeSessionPatterns: [] });
+    // Background sessions follow the same plugin setting on every device.
+    setFilters(false, []);
+    expect(await reachedBy(reply("agent:main:cron:daily"))).toEqual([]);
+    setFilters(true, []);
+    expect(await reachedBy(reply("agent:main:cron:daily"))).toEqual(["A", "B"]);
+
+    setFilters(true, []);
     expect(await reachedBy(reply(POLLER))).toEqual(["A", "B"]);
   });
 });
