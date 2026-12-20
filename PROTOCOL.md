@@ -67,7 +67,30 @@ event; its context provides `runId?`, `sessionKey?`, `sessionId?`, and
 Skip `success === false`, a reported error, or a run explicitly listed by
 [`run_stopped`](https://github.com/openclaw/openclaw/blob/6a27c358fd6ccffdaa274b0760eb99085835b588/src/plugins/hook-run-stopped.types.ts#L3-L14);
 when there is no explicit failure/stop signal, require final non-meta assistant
-text before emitting a reply event.
+text before emitting a reply event. Inspect only the last row, never an older
+answer. Reject a mismatched run ID, a tool call or a non-final phase. Require
+the assistant message's `stopReason: "stop"` or, when absent, an explicit
+`final_answer` or `final` phase. Unmarked text alone cannot establish a reply:
+providers without either signal will not produce reply alerts. Exclude
+reasoning and commentary blocks before composing the preview. These checks
+precede dispatch, so private mode cannot turn an internal step into a generic alert.
+
+One explicit session shape is reserved for raw script output, not chat
+delivery: `agent:<id>:explicit:model-run-<UUIDv4>` from [OpenClaw gateway
+inference](https://github.com/openclaw/openclaw/blob/v2026.12.1/src/cli/capability-cli/model.ts#L370-L398).
+A gateway model run returns its output to the caller, so the producer and the
+dispatch gate skip it even with background alerts on. This is a naming
+convention, not a delivery receipt; recheck the shape when upgrading the CLI.
+
+The issue poller's `agent:<id>:explicit:poller-<19 decimal digits>` sessions
+are not skipped by shape. A final reply from one is eligible like any other
+explicit session unless the device excludes it with `excludeSessionPatterns`
+(below) or the background gate hides it. More generally, the provenance of
+the input that prompted a run — for example inter-session or internal-system
+input — does not by itself prove the final output was internal-only, and an
+absent or ambiguous origin keeps the session's existing eligibility. Send
+user-facing summaries to a conversation session when they must bypass a
+device's exclusions.
 
 The hook context has no `sessionKind`; its `trigger` is the preferred
 background signal when it is `cron` or `heartbeat` (the declared trigger
@@ -262,6 +285,7 @@ type NotifPrefs = {
     liveActivity: boolean;
   }; // all true by default
   includeBackground: boolean; // default false
+  excludeSessionPatterns: string[]; // default []
   sessions: Record<string, { muted: true; until?: string }>;
 };
 ```
@@ -273,6 +297,18 @@ mutes. An expired `pausedUntil` is normalized to `paused: false` and
 `pausedUntil: null`; a session mute with a past `until` remains in the stored
 map but no longer suppresses notifications. Older saved preferences that omit
 `events.questions` default it to `true`.
+
+`excludeSessionPatterns` suppresses reply alerts — only replies — whose full
+session key matches a rule, regardless of `includeBackground` or the reply
+preview. Approvals, pairing alerts, and questions are unaffected. Matching is
+case-sensitive over the full UTF-8 session key: `*` matches zero or more bytes
+(including `:`) and every other character is literal; there is no escape
+syntax or regular expression. `barb.prefs.patch` replaces the whole list when
+the field is present and preserves it when the field is absent; `[]` clears
+it. A patch fails with `INVALID_REQUEST` when the list has more than 32 rules,
+a rule is empty after trimming ASCII spaces, contains ASCII control
+characters, exceeds 256 UTF-8 bytes, or duplicates another rule after
+trimming. Saved preferences that omit the field load as `[]`.
 
 Pairing alerts intentionally ignore a device's pause setting; this security
 exception ensures new-device approval requests are not hidden. Approval alerts

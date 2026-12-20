@@ -33,6 +33,7 @@ function prefs(overrides: Partial<NotifPrefs> = {}): NotifPrefs {
       liveActivity: true,
     },
     includeBackground: false,
+    excludeSessionPatterns: [],
     sessions: {},
     ...overrides,
   };
@@ -192,6 +193,41 @@ describe("push dispatcher", () => {
         agentId: "main",
       },
     });
+  });
+
+  it("suppresses replies matching excludeSessionPatterns but still sends approvals", async () => {
+    const pollerKey = "agent:homelab:explicit:poller-1797700000123456789";
+    const setup = await harness({
+      preferences: {
+        "device-1": prefs({
+          includeBackground: true,
+          excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+        }),
+      },
+    });
+    await registerDevice(setup.store, "device-1", "a".repeat(64));
+
+    await setup.dispatcher.notify({
+      type: "reply",
+      eventId: "poller-run",
+      createdAtMs: NOW,
+      sessionKey: pollerKey,
+      agentId: "homelab",
+      agentName: "Homelab",
+      preview: "Verdict: APPROVE WITH CHANGES",
+    });
+    await setup.dispatcher.notify({
+      type: "approval",
+      eventId: "poller-approval",
+      approvalId: "poller-approval",
+      createdAtMs: NOW,
+      expiresAtMs: NOW + 60_000,
+      sessionKey: pollerKey,
+    });
+    await setup.dispatcher.waitForRetries();
+
+    expect(setup.sends).toHaveLength(1);
+    expect(setup.sends[0]?.data).toMatchObject({ type: "approval" });
   });
 
   it("does not replay pending events created at or before registration", async () => {

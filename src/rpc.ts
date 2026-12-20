@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { ParsedConfig } from "./config.js";
 import type { PushDispatcher } from "./dispatch.js";
 import type { RelayClient, RelayResponse } from "./relay-client.js";
+import { validateExcludeSessionPatterns } from "./session-patterns.js";
 import type { DeviceStore } from "./store.js";
 import type {
   BarbStatus,
@@ -198,6 +199,7 @@ function prefsPatch(value: unknown): NotifPrefsPatch | undefined {
     "pausedUntil",
     "events",
     "includeBackground",
+    "excludeSessionPatterns",
     "sessions",
   ]);
   if (record === undefined) return undefined;
@@ -216,6 +218,13 @@ function prefsPatch(value: unknown): NotifPrefsPatch | undefined {
   if (Object.hasOwn(record, "includeBackground")) {
     if (typeof record.includeBackground !== "boolean") return undefined;
     patch.includeBackground = record.includeBackground;
+  }
+  if (Object.hasOwn(record, "excludeSessionPatterns")) {
+    const patterns = validateExcludeSessionPatterns(
+      record.excludeSessionPatterns,
+    );
+    if (patterns === undefined) return undefined;
+    patch.excludeSessionPatterns = patterns;
   }
 
   if (Object.hasOwn(record, "events")) {

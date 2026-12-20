@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { lock as acquireFileLock } from "proper-lockfile";
 import { normalizePrefs } from "./gate.js";
+import { parseStoredExcludeSessionPatterns } from "./session-patterns.js";
 import type {
   ActivityRegistration,
   DeviceRecord,
@@ -161,6 +162,7 @@ function defaultPrefs(): NotifPrefs {
       liveActivity: true,
     },
     includeBackground: false,
+    excludeSessionPatterns: [],
     sessions: {},
   };
 }
@@ -204,6 +206,9 @@ function parsePrefs(value: unknown, now: number): NotifPrefs {
     includeBackground: typeof value.includeBackground === "boolean"
       ? value.includeBackground
       : defaults.includeBackground,
+    excludeSessionPatterns: parseStoredExcludeSessionPatterns(
+      value.excludeSessionPatterns,
+    ),
     sessions,
   }, now);
 }
@@ -706,6 +711,13 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
               ...(patch.includeBackground === undefined
                 ? {}
                 : { includeBackground: patch.includeBackground }),
+              ...(patch.excludeSessionPatterns === undefined
+                ? {}
+                : {
+                    excludeSessionPatterns: [
+                      ...patch.excludeSessionPatterns,
+                    ],
+                  }),
               events: {
                 ...current.events,
                 ...(patch.events ?? {}),

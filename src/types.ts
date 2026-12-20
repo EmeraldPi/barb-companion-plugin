@@ -77,6 +77,7 @@ export interface NotifPrefs {
   pausedUntil: string | null;
   events: EventSwitches;
   includeBackground: boolean;
+  excludeSessionPatterns: string[];
   sessions: Record<string, SessionPreference>;
 }
 
@@ -85,6 +86,7 @@ export interface NotifPrefsPatch {
   pausedUntil?: string | null;
   events?: Partial<EventSwitches>;
   includeBackground?: boolean;
+  excludeSessionPatterns?: string[];
   sessions?: Record<string, SessionPreference | null>;
 }
 

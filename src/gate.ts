@@ -1,4 +1,8 @@
 import type { ParsedConfig } from "./config.js";
+import {
+  isRawModelRunSessionKey,
+  matchesAnySessionPattern,
+} from "./session-patterns.js";
 import type { DeviceRecord, NotifPrefs, PushEvent } from "./types.js";
 
 const BACKGROUND_SESSION_PARTS = new Set(["cron", "heartbeat", "subagent"]);
@@ -32,30 +36,21 @@ export function normalizePrefs(
   prefs: NotifPrefs,
   now = Date.now(),
 ): NotifPrefs {
-  if (prefs.pausedUntil === null) {
-    return {
-      ...prefs,
-      events: { ...prefs.events },
-      sessions: { ...prefs.sessions },
-    };
-  }
-
-  const until = Date.parse(prefs.pausedUntil);
-  if (Number.isFinite(until) && until <= now) {
-    return {
-      ...prefs,
-      paused: false,
-      pausedUntil: null,
-      events: { ...prefs.events },
-      sessions: { ...prefs.sessions },
-    };
-  }
-
-  return {
+  const normalized: NotifPrefs = {
     ...prefs,
     events: { ...prefs.events },
+    // Records saved before this field existed have no patterns to copy.
+    excludeSessionPatterns: [...(prefs.excludeSessionPatterns ?? [])],
     sessions: { ...prefs.sessions },
   };
+  if (normalized.pausedUntil === null) return normalized;
+
+  const until = Date.parse(normalized.pausedUntil);
+  if (Number.isFinite(until) && until <= now) {
+    normalized.paused = false;
+    normalized.pausedUntil = null;
+  }
+  return normalized;
 }
 
 export function shouldPush(
@@ -88,6 +83,15 @@ export function shouldPush(
   if (!normalized.events[gatewayEvent]) return false;
 
   if (event.type === "reply") {
+    if (isRawModelRunSessionKey(event.sessionKey)) return false;
+    if (
+      matchesAnySessionPattern(
+        normalized.excludeSessionPatterns,
+        event.sessionKey,
+      )
+    ) {
+      return false;
+    }
     const hidden = isHiddenSession(event.sessionKey) ||
       event.trigger === "cron" ||
       event.trigger === "heartbeat";

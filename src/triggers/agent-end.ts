@@ -4,6 +4,7 @@ import {
   stripMarkdown,
   truncateGraphemes,
 } from "../text.js";
+import { isRawModelRunSessionKey } from "../session-patterns.js";
 import type { PushEvent, ReplyPushEvent } from "../types.js";
 
 export interface AgentDirectoryEntry {
@@ -56,34 +57,44 @@ function nonEmptyString(value: unknown): string | undefined {
     : undefined;
 }
 
-function assistantMessageText(value: unknown): string | undefined {
-  if (!isRecord(value) || value.role !== "assistant") return undefined;
+function isFinalPhase(phase: unknown): boolean {
+  return phase === "final_answer" || phase === "final";
+}
+
+function assistantMessageText(value: UnknownRecord): string | undefined {
   const content = value.content;
   if (typeof content === "string") {
     return content;
   }
   if (!Array.isArray(content)) return undefined;
+  if (content.some((part) => isRecord(part) && part.type === "toolCall")) return undefined;
 
   const blocks = content.flatMap((part) => {
     if (typeof part === "string") return [part];
     if (!isRecord(part)) return [];
     if (part.type !== undefined && part.type !== "text") return [];
+    if (part.phase != null && !isFinalPhase(part.phase)) return [];
     return typeof part.text === "string" ? [part.text] : [];
   });
   return blocks.length === 0 ? undefined : blocks.join(" ");
 }
 
-function lastAssistantMessage(messages: unknown[] | undefined): AssistantMessage | undefined {
-  if (messages === undefined) return undefined;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const value = messages[index];
-    const text = assistantMessageText(value);
-    if (text !== undefined && isRecord(value)) return { value, text };
-    if (isRecord(value) && value.role === "assistant") {
-      return { value, text: "" };
-    }
-  }
-  return undefined;
+function finalAssistantReply(ctx: AgentEndContext, event: AgentEndEvent): AssistantMessage | undefined {
+  // History can include previous turns. Never search backwards past a new
+  // prompt, a tool result, or a silent final step to find something to send.
+  const value = event.messages?.at(-1);
+  if (!isRecord(value) || value.role !== "assistant") return undefined;
+  const meta = isRecord(value.__openclaw) ? value.__openclaw : undefined;
+  const runId = nonEmptyString(event.runId) ?? nonEmptyString(ctx.runId);
+  const messageRun = nonEmptyString(meta?.runId) ?? nonEmptyString(value.runId);
+  if (runId && messageRun && messageRun !== runId) return undefined;
+
+  // A successful hook alone does not mean the last text was a reply.
+  if (value.phase != null && !isFinalPhase(value.phase)) return undefined;
+  if (value.stopReason != null && value.stopReason !== "stop") return undefined;
+  if (value.stopReason !== "stop" && !isFinalPhase(value.phase)) return undefined;
+  const text = assistantMessageText(value);
+  return text === undefined ? undefined : { value, text };
 }
 
 function resolveAgentId(ctx: AgentEndContext, sessionKey: string): string {
@@ -145,7 +156,7 @@ function eventId(
 function hasExplicitFailure(event: AgentEndEvent): boolean {
   if (event.success === false || Boolean(event.error)) return true;
   const reason = event.stopReason?.trim().toLowerCase();
-  return reason === "abort" || reason === "aborted";
+  return reason === "abort" || reason === "aborted" || reason === "tooluse";
 }
 
 function isMetaReply(text: string): boolean {
@@ -164,9 +175,14 @@ export async function onAgentEnd(
 ): Promise<void> {
   if (hasExplicitFailure(event)) return;
   const sessionKey = nonEmptyString(ctx.sessionKey);
-  if (sessionKey === undefined) return;
+  // Raw gateway model runs return their output to the caller, never to a
+  // chat. Every other session stays eligible here; per-device reply
+  // exclusions and the background gate decide at dispatch time. The run's
+  // input provenance (for example inter_session or internal_system) does not
+  // by itself prove the final output was internal-only.
+  if (sessionKey === undefined || isRawModelRunSessionKey(sessionKey)) return;
 
-  const finalMessage = lastAssistantMessage(event.messages);
+  const finalMessage = finalAssistantReply(ctx, event);
   if (finalMessage === undefined) return;
   const plainText = stripMarkdown(finalMessage.text);
   if (plainText.length === 0 || isMetaReply(plainText)) return;

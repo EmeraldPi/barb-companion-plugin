@@ -45,6 +45,7 @@ function prefs(overrides: Partial<NotifPrefs> = {}): NotifPrefs {
       liveActivity: true,
     },
     includeBackground: false,
+    excludeSessionPatterns: [],
     sessions: {},
     ...overrides,
   };
@@ -237,6 +238,86 @@ describe("push gate", () => {
         NOW,
       ),
     ).toBe(false);
+  });
+
+  it("suppresses only replies matching excludeSessionPatterns, regardless of background or preview", async () => {
+    const pollerReply: Extract<PushEvent, { type: "reply" }> = {
+      type: "reply",
+      eventId: "run-poller",
+      createdAtMs: NOW,
+      sessionKey: "agent:homelab:explicit:poller-1797700000123456789",
+      agentId: "homelab",
+      agentName: "Homelab",
+      preview: "Verdict: APPROVE WITH CHANGES",
+    };
+    const excluded = prefs({
+      excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+    });
+
+    // The same poller key is eligible without an explicit exclusion...
+    expect(shouldPush(device(), prefs(), pollerReply, config(), NOW)).toBe(true);
+    // ...and suppressed with one, even when background alerts are included.
+    expect(shouldPush(device(), excluded, pollerReply, config(), NOW)).toBe(false);
+    expect(
+      shouldPush(
+        device(),
+        prefs({ includeBackground: true, excludeSessionPatterns: excluded.excludeSessionPatterns }),
+        pollerReply,
+        config(),
+        NOW,
+      ),
+    ).toBe(false);
+    expect(shouldPush(device(), excluded, reply, config(), NOW)).toBe(true);
+
+    const matchingApproval: Extract<PushEvent, { type: "approval" }> = {
+      ...approval,
+      sessionKey: "agent:homelab:explicit:poller-1797700000123456789",
+    };
+    const matchingQuestion: Extract<PushEvent, { type: "question" }> = {
+      ...question,
+      sessionKey: "agent:homelab:explicit:poller-1797700000123456789",
+    };
+    expect(shouldPush(device(), excluded, matchingApproval, config(), NOW)).toBe(true);
+    expect(shouldPush(device(), excluded, matchingQuestion, config(), NOW)).toBe(true);
+    expect(shouldPush(device(), excluded, pairing, config(), NOW)).toBe(true);
+  });
+
+  it("suppresses raw model-run replies at the gate while other explicit sessions stay eligible", async () => {
+    const modelRunReply: Extract<PushEvent, { type: "reply" }> = {
+      type: "reply",
+      eventId: "run-model",
+      createdAtMs: NOW,
+      sessionKey: "agent:main:explicit:model-run-43a949b7-0485-4362-ad96-f00419520c71",
+      agentId: "main",
+      agentName: "Main",
+      preview: "Done",
+    };
+
+    expect(shouldPush(device(), prefs(), modelRunReply, config(), NOW)).toBe(false);
+    expect(
+      shouldPush(device(), prefs({ includeBackground: true }), modelRunReply, config(), NOW),
+    ).toBe(false);
+    const directedReply: Extract<PushEvent, { type: "reply" }> = {
+      ...reply,
+      sessionKey: "agent:main:explicit:issue-68",
+    };
+    expect(shouldPush(device(), prefs(), directedReply, config(), NOW))
+      .toBe(true);
+  });
+
+  it("copies excludeSessionPatterns in normalizePrefs and defaults a missing field", async () => {
+    const source = prefs({ excludeSessionPatterns: ["agent:main:*"] });
+    const normalized = normalizePrefs(source, NOW);
+    expect(normalized.excludeSessionPatterns).toEqual(["agent:main:*"]);
+    normalized.excludeSessionPatterns.push("agent:other:*");
+    expect(source.excludeSessionPatterns).toEqual(["agent:main:*"]);
+
+    const legacy = prefs() as unknown as Record<string, unknown>;
+    delete legacy.excludeSessionPatterns;
+    expect(
+      normalizePrefs(legacy as unknown as NotifPrefs, NOW)
+        .excludeSessionPatterns,
+    ).toEqual([]);
   });
 
   it("normalizes an expired pause on read without mutating stored preferences", async () => {

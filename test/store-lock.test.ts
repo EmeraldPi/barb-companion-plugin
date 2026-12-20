@@ -56,6 +56,7 @@ function preferences(paused: boolean): NotifPrefs {
       liveActivity: true,
     },
     includeBackground: false,
+    excludeSessionPatterns: [],
     sessions: {},
   };
 }
@@ -195,6 +196,8 @@ describe("durable device store", () => {
     );
 
     expect((await store.getPrefs("legacy-device")).events.questions).toBe(true);
+    expect((await store.getPrefs("legacy-device")).excludeSessionPatterns)
+      .toEqual([]);
 
     const patched = await store.patchPrefs("legacy-device", {
       events: { questions: false },
@@ -211,6 +214,42 @@ describe("durable device store", () => {
       now: () => new Date("2026-12-04T12:00:00.000Z"),
     });
     expect((await reopened.getPrefs("legacy-device")).events.questions).toBe(false);
+  });
+
+  it("persists excludeSessionPatterns across reopen and preserves other preferences", async () => {
+    const { store } = await makeHarness();
+    await store.patchPrefs("device-1", {
+      includeBackground: true,
+      sessions: { "agent:main:muted": { muted: true } },
+    });
+
+    const patched = await store.patchPrefs("device-1", {
+      excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+    });
+    expect(patched.excludeSessionPatterns).toEqual([
+      "agent:*:explicit:poller-*",
+    ]);
+    expect(patched.includeBackground).toBe(true);
+    expect(patched.sessions).toEqual({
+      "agent:main:muted": { muted: true },
+    });
+
+    // Patching another field alone preserves the patterns.
+    const toggled = await store.patchPrefs("device-1", {
+      includeBackground: false,
+    });
+    expect(toggled.excludeSessionPatterns).toEqual([
+      "agent:*:explicit:poller-*",
+    ]);
+
+    const reopened = await createStore({
+      stateDir: roots[roots.length - 1]!,
+      now: () => new Date("2026-12-04T12:00:00.000Z"),
+    });
+    expect((await reopened.getPrefs("device-1")).excludeSessionPatterns)
+      .toEqual(["agent:*:explicit:poller-*"]);
+    expect((await reopened.getPrefs("device-2")).excludeSessionPatterns)
+      .toEqual([]);
   });
 
   it("does not apply a stale send result after the registration changes", async () => {

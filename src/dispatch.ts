@@ -77,6 +77,7 @@ function defaultPrefs(): NotifPrefs {
       liveActivity: true,
     },
     includeBackground: false,
+    excludeSessionPatterns: [],
     sessions: {},
   };
 }
