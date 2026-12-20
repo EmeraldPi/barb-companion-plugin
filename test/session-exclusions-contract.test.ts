@@ -30,6 +30,8 @@ const NOW = Date.parse("2026-12-04T12:00:00.000Z");
 const POLLER = "agent:homelab:explicit:poller-1797700000123456789";
 const MODEL_RUN =
   "agent:main:explicit:model-run-43a949b7-0485-4362-ad96-f00419520c71";
+const INTERNAL_EFFECTS =
+  "agent:main:internal-session-effects:40de9636-8d18-41c9-824a-d6c50bc2e7f9-061af19b45feb887";
 const WATCHER: WatcherStatus = {
   approvals: "live",
   pairing: "subscribed",
@@ -485,7 +487,7 @@ describe("excludeSessionPatterns persistence and RPC invariants", () => {
 });
 
 describe("excludeSessionPatterns at dispatch", () => {
-  it("silences a matching reply on every device, never other events, and always silences raw model runs", async () => {
+  it("silences a matching reply on every device, never other events, and always silences internal-only sessions", async () => {
     const root = await mkdtemp(join(tmpdir(), "barb-exclusions-dispatch-"));
     roots.push(root);
     const sends: Array<Parameters<RelayClient["send"]>[0]> = [];
@@ -576,9 +578,10 @@ describe("excludeSessionPatterns at dispatch", () => {
     // Gateway-wide: the exclusion silences the reply on every device.
     setFilters(true, ["agent:*:explicit:poller-*"]);
     expect(await reachedBy(reply(POLLER))).toEqual([]);
-    // Raw model runs stay suppressed even with background sessions on:
-    // there is no switch for them.
+    // Raw model runs and hidden internal-effects sessions stay suppressed
+    // even with background sessions on: there is no switch for them.
     expect(await reachedBy(reply(MODEL_RUN))).toEqual([]);
+    expect(await reachedBy(reply(INTERNAL_EFFECTS))).toEqual([]);
     expect(await reachedBy(approval(POLLER))).toEqual(["A", "B"]);
     expect(await reachedBy(question(POLLER))).toEqual(["A", "B"]);
     expect(await reachedBy(pairing)).toEqual(["A", "B"]);
@@ -613,6 +616,21 @@ const PRODUCER_CASES: Array<
 > = [
   ["ordinary final reply", {}, { success: true, messages: [assistant("Ready")] }, "Ready"],
   ["raw model run", { sessionKey: MODEL_RUN }, { messages: [assistant("x")] }, undefined],
+  [
+    "raw model run in an internal session-effects session",
+    { sessionKey: INTERNAL_EFFECTS },
+    { messages: [assistant("x")] },
+    undefined,
+  ],
+  [
+    "incognito internal session-effects key",
+    {
+      sessionKey:
+        "agent:homelab:internal-session-effects:incognito-run-061af19b45feb887",
+    },
+    { messages: [assistant("x")] },
+    undefined,
+  ],
   [
     "raw model run with an upper-case UUID",
     { sessionKey: `agent:main:explicit:model-run-${RUN_UUID.toUpperCase()}` },

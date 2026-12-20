@@ -71,8 +71,8 @@ openclaw config set plugins.entries.barb-companion.config.push.excludeSessionPat
 ```
 
 Approvals, pairing alerts, and questions are unaffected by these filters.
-Internal model runs are always suppressed and have no setting. If the
-filter settings are malformed (for example more than 32 rules, or a blank
+Internal model runs and hidden internal-effects sessions are always suppressed
+and have no setting. If the filter settings are malformed (for example more than 32 rules, or a blank
 rule), the gateway logs one startup warning and suppresses reply alerts
 only — approvals, pairing, questions, and test pushes still work. Fix the
 settings to restore reply alerts. For

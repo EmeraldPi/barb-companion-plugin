@@ -12,6 +12,8 @@ function hasAsciiControl(value: string): boolean {
 }
 const RAW_MODEL_RUN_SESSION_KEY =
   /^agent:[^:]+:explicit:model-run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const INTERNAL_SESSION_EFFECTS_KEY =
+  /^agent:[^:]+:internal-session-effects:[^\s:]+$/iu;
 
 /**
  * Whether a session key is a raw gateway model run
@@ -21,6 +23,23 @@ const RAW_MODEL_RUN_SESSION_KEY =
  */
 export function isRawModelRunSessionKey(sessionKey: string): boolean {
   return RAW_MODEL_RUN_SESSION_KEY.test(sessionKey);
+}
+
+/**
+ * Whether a session key names a hidden OpenClaw session that exists only to
+ * contain suppressed run effects (`agent:<id>:internal-session-effects:<run>`).
+ * OpenClaw assigns these to internal session effects, including raw model runs.
+ */
+export function isInternalSessionEffectsKey(sessionKey: string): boolean {
+  return INTERNAL_SESSION_EFFECTS_KEY.test(sessionKey);
+}
+
+/**
+ * Whether a session key can never deliver to a conversation: a raw gateway
+ * model run or a hidden internal session-effects session.
+ */
+export function isInternalOnlySessionKey(sessionKey: string): boolean {
+  return isRawModelRunSessionKey(sessionKey) || isInternalSessionEffectsKey(sessionKey);
 }
 
 function trimAsciiSpaces(value: string): string {

@@ -1,6 +1,6 @@
 import type { ParsedConfig } from "./config.js";
 import {
-  isRawModelRunSessionKey,
+  isInternalOnlySessionKey,
   matchesAnySessionPattern,
 } from "./session-patterns.js";
 import type { DeviceRecord, NotifPrefs, PushEvent } from "./types.js";
@@ -86,7 +86,7 @@ export function shouldPush(
     // Malformed plugin-settings filters fail closed for replies only;
     // approvals, questions, pairing, and test pushes never reach this.
     if (!config.sessionFiltersValid) return false;
-    if (isRawModelRunSessionKey(event.sessionKey)) return false;
+    if (isInternalOnlySessionKey(event.sessionKey)) return false;
     // Session filters come from the gateway's plugin settings and apply to
     // every device. Any per-device copies in stored prefs are legacy data:
     // they still round-trip through the store but never gate a push.
