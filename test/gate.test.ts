@@ -5,11 +5,15 @@ import type { DeviceRecord, NotifPrefs, PushEvent } from "../src/types.js";
 
 const NOW = Date.parse("2026-12-04T12:00:00.000Z");
 
-function config(events: Partial<ParsedConfig["events"]> = {}): ParsedConfig {
+function config(
+  events: Partial<ParsedConfig["events"]> = {},
+  filters: Record<string, unknown> = {},
+): ParsedConfig {
   return parseConfig({
     push: {
       relayUrl: "https://relay.example.com",
       events,
+      ...filters,
     },
   });
 }
@@ -207,12 +211,23 @@ describe("push gate", () => {
     };
 
     expect(shouldPush(device(), prefs(), cronReply, config(), NOW)).toBe(false);
+    // The legacy per-device value no longer enables background sessions...
     expect(
       shouldPush(
         device(),
         prefs({ includeBackground: true }),
         cronReply,
         config(),
+        NOW,
+      ),
+    ).toBe(false);
+    // ...only the plugin setting does.
+    expect(
+      shouldPush(
+        device(),
+        prefs(),
+        cronReply,
+        config({}, { includeBackgroundSessions: true }),
         NOW,
       ),
     ).toBe(true);
@@ -250,24 +265,29 @@ describe("push gate", () => {
       agentName: "Homelab",
       preview: "Verdict: APPROVE WITH CHANGES",
     };
-    const excluded = prefs({
-      excludeSessionPatterns: ["agent:*:explicit:poller-*"],
-    });
+    const excludedConfig = () =>
+      config({}, {
+        includeBackgroundSessions: true,
+        excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+      });
 
-    // The same poller key is eligible without an explicit exclusion...
+    // The same poller key is eligible without a plugin-settings exclusion...
     expect(shouldPush(device(), prefs(), pollerReply, config(), NOW)).toBe(true);
     // ...and suppressed with one, even when background alerts are included.
-    expect(shouldPush(device(), excluded, pollerReply, config(), NOW)).toBe(false);
+    expect(shouldPush(device(), prefs(), pollerReply, excludedConfig(), NOW))
+      .toBe(false);
+    // Legacy per-device patterns alone no longer suppress anything.
     expect(
       shouldPush(
         device(),
-        prefs({ includeBackground: true, excludeSessionPatterns: excluded.excludeSessionPatterns }),
+        prefs({ excludeSessionPatterns: ["agent:*:explicit:poller-*"] }),
         pollerReply,
         config(),
         NOW,
       ),
-    ).toBe(false);
-    expect(shouldPush(device(), excluded, reply, config(), NOW)).toBe(true);
+    ).toBe(true);
+    expect(shouldPush(device(), prefs(), reply, excludedConfig(), NOW))
+      .toBe(true);
 
     const matchingApproval: Extract<PushEvent, { type: "approval" }> = {
       ...approval,
@@ -277,9 +297,9 @@ describe("push gate", () => {
       ...question,
       sessionKey: "agent:homelab:explicit:poller-1797700000123456789",
     };
-    expect(shouldPush(device(), excluded, matchingApproval, config(), NOW)).toBe(true);
-    expect(shouldPush(device(), excluded, matchingQuestion, config(), NOW)).toBe(true);
-    expect(shouldPush(device(), excluded, pairing, config(), NOW)).toBe(true);
+    expect(shouldPush(device(), prefs(), matchingApproval, excludedConfig(), NOW)).toBe(true);
+    expect(shouldPush(device(), prefs(), matchingQuestion, excludedConfig(), NOW)).toBe(true);
+    expect(shouldPush(device(), prefs(), pairing, excludedConfig(), NOW)).toBe(true);
   });
 
   it("suppresses raw model-run replies at the gate while other explicit sessions stay eligible", async () => {
@@ -297,12 +317,40 @@ describe("push gate", () => {
     expect(
       shouldPush(device(), prefs({ includeBackground: true }), modelRunReply, config(), NOW),
     ).toBe(false);
+    // No plugin setting re-enables raw model runs: suppression is automatic.
+    expect(
+      shouldPush(
+        device(),
+        prefs(),
+        modelRunReply,
+        config({}, { includeBackgroundSessions: true }),
+        NOW,
+      ),
+    ).toBe(false);
     const directedReply: Extract<PushEvent, { type: "reply" }> = {
       ...reply,
       sessionKey: "agent:main:explicit:issue-68",
     };
     expect(shouldPush(device(), prefs(), directedReply, config(), NOW))
       .toBe(true);
+  });
+
+  it("fails closed for replies only when plugin-settings filters are malformed", async () => {
+    const malformed = () =>
+      config({}, { excludeSessionPatterns: [""] });
+    const badBackground = () =>
+      config({}, { includeBackgroundSessions: "yes" });
+
+    expect(config({}, { excludeSessionPatterns: ["agent:*"] }).sessionFiltersValid)
+      .toBe(true);
+    for (const broken of [malformed(), badBackground()]) {
+      expect(broken.enabled).toBe(true);
+      expect(broken.sessionFiltersValid).toBe(false);
+      expect(shouldPush(device(), prefs(), reply, broken, NOW)).toBe(false);
+      expect(shouldPush(device(), prefs(), approval, broken, NOW)).toBe(true);
+      expect(shouldPush(device(), prefs(), question, broken, NOW)).toBe(true);
+      expect(shouldPush(device(), prefs(), pairing, broken, NOW)).toBe(true);
+    }
   });
 
   it("copies excludeSessionPatterns in normalizePrefs and defaults a missing field", async () => {

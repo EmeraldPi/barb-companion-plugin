@@ -708,16 +708,10 @@ export async function createStore(options: DeviceStoreOptions = {}): Promise<Dev
               ...(patch.pausedUntil === undefined
                 ? {}
                 : { pausedUntil: patch.pausedUntil }),
-              ...(patch.includeBackground === undefined
-                ? {}
-                : { includeBackground: patch.includeBackground }),
-              ...(patch.excludeSessionPatterns === undefined
-                ? {}
-                : {
-                    excludeSessionPatterns: [
-                      ...patch.excludeSessionPatterns,
-                    ],
-                  }),
+              // Legacy per-device filter fields stay as stored in `current`:
+              // patching never writes them (the RPC layer rejects filter
+              // changes outright; plugin settings own the policy), and
+              // merging from `current` preserves whatever older records hold.
               events: {
                 ...current.events,
                 ...(patch.events ?? {}),

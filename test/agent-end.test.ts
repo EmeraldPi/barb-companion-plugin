@@ -76,8 +76,8 @@ describe("agent_end reply source", () => {
     }
     expect(notified).toEqual([]);
 
-    // The poller shape alone no longer suppresses a final reply; only a
-    // device's explicit excludeSessionPatterns preference does (gate).
+    // The poller shape alone no longer suppresses a final reply; only the
+    // plugin-settings excludeSessionPatterns filter does (gate).
     await finish(`agent:homelab:explicit:${pollerSession}`, pollerSession, verdict, "poll");
     await finish("agent:main:explicit:issue-68", "issue-68", verdict, "direct");
     expect(notified).toMatchObject([

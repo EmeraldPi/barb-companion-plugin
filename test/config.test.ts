@@ -20,9 +20,59 @@ describe("parseConfig", () => {
         questions: true,
         liveActivity: true,
       },
+      includeBackgroundSessions: false,
+      excludeSessionPatterns: [],
+      sessionFiltersValid: true,
     });
     expect(HOSTED_RELAY_URL).toBe("https://push.getbarb.app");
     expect(config.relaySecret).toBeUndefined();
+  });
+
+  it("honors plugin-settings session filters and trims patterns", () => {
+    const config = parseConfig({
+      push: {
+        relayUrl: "https://relay.example.com",
+        includeBackgroundSessions: true,
+        excludeSessionPatterns: [" agent:*:explicit:poller-* "],
+      },
+    });
+
+    expect(config.enabled).toBe(true);
+    expect(config.includeBackgroundSessions).toBe(true);
+    expect(config.excludeSessionPatterns).toEqual([
+      "agent:*:explicit:poller-*",
+    ]);
+    expect(config.sessionFiltersValid).toBe(true);
+  });
+
+  it("marks session filters invalid without disabling pushes for malformed plugin-settings filters", () => {
+    const invalidPushes: Array<Record<string, unknown>> = [
+      { includeBackgroundSessions: "yes" },
+      { excludeSessionPatterns: "agent:*" },
+      { excludeSessionPatterns: [42] },
+      { excludeSessionPatterns: [""] },
+      { excludeSessionPatterns: ["a", " a "] },
+      { excludeSessionPatterns: ["a\tb"] },
+      { excludeSessionPatterns: ["x".repeat(257)] },
+      {
+        excludeSessionPatterns: Array.from(
+          { length: 33 },
+          (_, index) => `agent:main:s${index}`,
+        ),
+      },
+    ];
+    for (const push of invalidPushes) {
+      const config = parseConfig({
+        push: { relayUrl: "https://relay.example.com", ...push },
+      });
+      // Replies fail closed via the gate; the plugin itself stays enabled
+      // so approvals, questions, pairing, and test pushes are unaffected.
+      expect(config.enabled).toBe(true);
+      expect(config.sessionFiltersValid).toBe(false);
+      expect(config.reason).toBeUndefined();
+      expect(config.includeBackgroundSessions).toBe(false);
+      expect(config.excludeSessionPatterns).toEqual([]);
+    }
   });
 
   it("honors an explicit staging HTTPS URL override", () => {
@@ -176,11 +226,21 @@ describe("parseConfig", () => {
             properties: {
               relayUrl: { default: string };
               events: { properties: { questions: { default: boolean } } };
+              includeBackgroundSessions: { default: boolean };
+              excludeSessionPatterns: {
+                default: string[];
+                items: { type: string };
+                maxItems: number;
+              };
             };
           };
         };
       };
-      uiHints: { "push.relaySecret": { sensitive: boolean } };
+      uiHints: {
+        "push.relaySecret": { sensitive: boolean };
+        "push.includeBackgroundSessions": { label: string };
+        "push.excludeSessionPatterns": { label: string };
+      };
     };
 
     expect(manifest.id).toBe("barb-companion");
@@ -193,6 +253,26 @@ describe("parseConfig", () => {
     expect(manifest.configSchema.properties.push.properties.events.properties.questions.default)
       .toBe(true);
     expect(manifest.uiHints["push.relaySecret"].sensitive).toBe(true);
+    expect(
+      manifest.configSchema.properties.push.properties
+        .includeBackgroundSessions.default,
+    ).toBe(false);
+    expect(
+      manifest.configSchema.properties.push.properties
+        .excludeSessionPatterns.default,
+    ).toEqual([]);
+    expect(
+      manifest.configSchema.properties.push.properties
+        .excludeSessionPatterns.items.type,
+    ).toBe("string");
+    expect(
+      manifest.configSchema.properties.push.properties
+        .excludeSessionPatterns.maxItems,
+    ).toBe(32);
+    expect(manifest.uiHints["push.includeBackgroundSessions"].label)
+      .toBe("Include Background Sessions");
+    expect(manifest.uiHints["push.excludeSessionPatterns"].label)
+      .toBe("Excluded Session Patterns");
   });
 
   it("does not mark the release package private", () => {

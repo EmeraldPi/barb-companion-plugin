@@ -216,38 +216,45 @@ describe("durable device store", () => {
     expect((await reopened.getPrefs("legacy-device")).events.questions).toBe(false);
   });
 
-  it("persists excludeSessionPatterns across reopen and preserves other preferences", async () => {
-    const { store } = await makeHarness();
-    await store.patchPrefs("device-1", {
-      includeBackground: true,
-      sessions: { "agent:main:muted": { muted: true } },
-    });
+  it("preserves legacy stored session filters untouched when patching other preferences", async () => {
+    const { store, directory } = await makeHarness();
+    // Records saved by older versions may still carry per-device filter
+    // fields. They are no longer a policy (plugin settings are), but the
+    // stored values must not be deleted or rewritten by unrelated patches.
+    await writeFile(
+      join(directory, "prefs.json"),
+      JSON.stringify({
+        "device-1": {
+          ...preferences(false),
+          includeBackground: true,
+          excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+          sessions: { "agent:main:muted": { muted: true } },
+        },
+      }),
+    );
 
     const patched = await store.patchPrefs("device-1", {
-      excludeSessionPatterns: ["agent:*:explicit:poller-*"],
+      events: { replies: false },
+      sessions: { "agent:main:other": { muted: true } },
     });
     expect(patched.excludeSessionPatterns).toEqual([
       "agent:*:explicit:poller-*",
     ]);
     expect(patched.includeBackground).toBe(true);
+    expect(patched.events.replies).toBe(false);
     expect(patched.sessions).toEqual({
       "agent:main:muted": { muted: true },
+      "agent:main:other": { muted: true },
     });
-
-    // Patching another field alone preserves the patterns.
-    const toggled = await store.patchPrefs("device-1", {
-      includeBackground: false,
-    });
-    expect(toggled.excludeSessionPatterns).toEqual([
-      "agent:*:explicit:poller-*",
-    ]);
 
     const reopened = await createStore({
       stateDir: roots[roots.length - 1]!,
       now: () => new Date("2026-12-04T12:00:00.000Z"),
     });
-    expect((await reopened.getPrefs("device-1")).excludeSessionPatterns)
+    const stored = await reopened.getPrefs("device-1");
+    expect(stored.excludeSessionPatterns)
       .toEqual(["agent:*:explicit:poller-*"]);
+    expect(stored.includeBackground).toBe(true);
     expect((await reopened.getPrefs("device-2")).excludeSessionPatterns)
       .toEqual([]);
   });

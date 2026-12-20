@@ -1,3 +1,5 @@
+import { validateExcludeSessionPatterns } from "./session-patterns.js";
+
 export const HOSTED_RELAY_URL = "https://push.getbarb.app";
 
 export type ContentMode = "rich" | "private" | "invalid";
@@ -19,6 +21,11 @@ export interface ParsedConfig {
   mode: ContentMode;
   relaySecret?: string;
   events: EventSwitches;
+  includeBackgroundSessions: boolean;
+  excludeSessionPatterns: string[];
+  // False when the plugin-settings session filters are malformed. Replies
+  // then fail closed, but every other event type is unaffected.
+  sessionFiltersValid: boolean;
 }
 
 export interface ParseConfigOptions {
@@ -35,6 +42,12 @@ interface UrlValidation {
 
 interface ParsedEvents {
   events: EventSwitches;
+  valid: boolean;
+}
+
+interface ParsedSessionFilters {
+  includeBackgroundSessions: boolean;
+  excludeSessionPatterns: string[];
   valid: boolean;
 }
 
@@ -142,6 +155,52 @@ function eventSwitches(
   };
 }
 
+function sessionFilters(
+  push: UnknownRecord,
+  validPushConfig: boolean,
+): ParsedSessionFilters {
+  if (!validPushConfig) {
+    return {
+      includeBackgroundSessions: false,
+      excludeSessionPatterns: [],
+      valid: false,
+    };
+  }
+
+  let valid = true;
+  let includeBackgroundSessions = false;
+  if (Object.hasOwn(push, "includeBackgroundSessions")) {
+    if (typeof push.includeBackgroundSessions === "boolean") {
+      includeBackgroundSessions = push.includeBackgroundSessions;
+    } else {
+      valid = false;
+    }
+  }
+
+  let excludeSessionPatterns: string[] = [];
+  if (Object.hasOwn(push, "excludeSessionPatterns")) {
+    const patterns = validateExcludeSessionPatterns(
+      push.excludeSessionPatterns,
+    );
+    if (patterns === undefined) {
+      valid = false;
+    } else {
+      excludeSessionPatterns = patterns;
+    }
+  }
+
+  if (!valid) {
+    // Fail closed with the defaults; the gate suppresses replies while
+    // `valid` is false, so these values never widen eligibility.
+    return {
+      includeBackgroundSessions: false,
+      excludeSessionPatterns: [],
+      valid: false,
+    };
+  }
+  return { includeBackgroundSessions, excludeSessionPatterns, valid };
+}
+
 export function parseConfig(
   raw: unknown,
   options: ParseConfigOptions = {},
@@ -178,6 +237,10 @@ export function parseConfig(
     Object.hasOwn(push, "events"),
     pushIsValid,
   );
+  const parsedFilters = sessionFilters(push, pushIsValid);
+  // Malformed session filters do not disable the plugin: they fail closed
+  // for replies only (see `sessionFiltersValid` and the gate). Every other
+  // invalid configuration keeps disabling pushes.
   const reason = !pushIsValid
     ? "invalid push configuration"
     : !parsedEvents.valid
@@ -200,5 +263,8 @@ export function parseConfig(
     mode,
     ...(relaySecret === undefined ? {} : { relaySecret }),
     events: parsedEvents.events,
+    includeBackgroundSessions: parsedFilters.includeBackgroundSessions,
+    excludeSessionPatterns: parsedFilters.excludeSessionPatterns,
+    sessionFiltersValid: parsedFilters.valid,
   };
 }

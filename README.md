@@ -52,10 +52,33 @@ openclaw config set plugins.entries.barb-companion.config.push.events.replies fa
 Per-device pause, event preferences, and reply mutes are managed through the
 `barb.prefs.*` RPC methods. **Pairing alerts ignore notification pause, and
 approval alerts ignore a session's reply mute.** The gateway-wide and
-per-device event switches still apply to both. A device can also suppress
-reply alerts for matching sessions with `excludeSessionPatterns` full-key
-wildcard rules (for example `agent:*:explicit:poller-*`); approvals, pairing
-alerts, and questions are unaffected.
+per-device event switches still apply to both.
+
+Reply session filters live in the plugin settings and apply to every
+registered device — there is no per-device copy. To also receive replies
+from background sessions (cron, heartbeat, subagent):
+
+```sh
+openclaw config set plugins.entries.barb-companion.config.push.includeBackgroundSessions true
+```
+
+To suppress reply alerts for matching sessions, set full-key wildcard rules
+(`*` matches any characters, including colons; every other character is
+literal; at most 32 rules):
+
+```sh
+openclaw config set plugins.entries.barb-companion.config.push.excludeSessionPatterns '["agent:*:explicit:poller-*"]'
+```
+
+Approvals, pairing alerts, and questions are unaffected by these filters.
+Internal model runs are always suppressed and have no setting. If the
+filter settings are malformed (for example more than 32 rules, or a blank
+rule), the gateway logs one startup warning and suppresses reply alerts
+only — approvals, pairing, questions, and test pushes still work. Fix the
+settings to restore reply alerts. For
+compatibility, `barb.prefs.get` still reports `includeBackground` and
+`excludeSessionPatterns` — now always the effective plugin-settings values —
+while `barb.prefs.patch` rejects attempts to change them per device.
 
 ## Manage registered devices
 
